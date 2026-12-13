@@ -5,6 +5,8 @@ import AppKit
 /// content in a second NSGlassEffectView draws a second rim and clips the
 /// system popover's naturally rounded silhouette.
 struct MenuBarPanelSurface<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private let content: Content
     private let targetHeight: CGFloat?
 
@@ -14,7 +16,8 @@ struct MenuBarPanelSurface<Content: View>: View {
     }
 
     var body: some View {
-        let panelShape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+        let panelShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let isDark = colorScheme == .dark
         Group {
             if let targetHeight, targetHeight > 0 {
                 content
@@ -28,11 +31,99 @@ struct MenuBarPanelSurface<Content: View>: View {
             if #available(macOS 26.0, *) {
                 Color.clear
                     .glassEffect(.regular, in: panelShape)
+                    .overlay(
+                        panelShape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isDark ? 0.28 : 0.72),
+                                    Color.white.opacity(isDark ? 0.06 : 0.16),
+                                    Color.black.opacity(isDark ? 0.16 : 0.05),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.75
+                        )
+                    )
+            } else if reduceTransparency {
+                panelShape
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .overlay(
+                        panelShape.strokeBorder(
+                            Color.primary.opacity(isDark ? 0.16 : 0.12),
+                            lineWidth: 0.75
+                        )
+                    )
             } else {
-                panelShape.fill(.regularMaterial)
+                ZStack {
+                    LiquidGlassBackdropView(
+                        material: .hudWindow,
+                        cornerRadius: 28
+                    )
+                    // Soft optical surface tint
+                    panelShape.fill(
+                        isDark
+                            ? Color(white: 0.10, opacity: 0.24)
+                            : Color(white: 0.98, opacity: 0.36)
+                    )
+                    // Subtle inner depth & top-down reflection
+                    panelShape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.08 : 0.24),
+                                Color.clear,
+                                Color.black.opacity(isDark ? 0.12 : 0.03),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    // Directional 45-degree specular rim highlight
+                    panelShape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.34 : 0.80),
+                                Color.white.opacity(isDark ? 0.10 : 0.22),
+                                Color.black.opacity(isDark ? 0.20 : 0.08),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.85
+                    )
+                }
+                .clipShape(panelShape)
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.42 : 0.18),
+                    radius: 18,
+                    x: 0,
+                    y: 8
+                )
             }
         }
         .background(MenuBarWindowAccessorRepresentable(targetHeight: targetHeight ?? 0))
+    }
+}
+
+private struct LiquidGlassBackdropView: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.layer?.cornerRadius = cornerRadius
     }
 }
 
@@ -77,9 +168,23 @@ final class MenuBarWindowAccessorView: NSView {
                 contentView.wantsLayer = true
                 contentView.layer?.isOpaque = false
                 contentView.layer?.backgroundColor = NSColor.clear.cgColor
-                contentView.layer?.cornerRadius = 32
+                contentView.layer?.cornerRadius = 28
                 contentView.layer?.cornerCurve = .continuous
                 contentView.layer?.masksToBounds = true
+                if let frameView = contentView.superview {
+                    frameView.wantsLayer = true
+                    frameView.layer?.isOpaque = false
+                    frameView.layer?.backgroundColor = NSColor.clear.cgColor
+                    frameView.layer?.sublayers?.forEach { sublayer in
+                        if sublayer !== contentView.layer {
+                            sublayer.backgroundColor = NSColor.clear.cgColor
+                            sublayer.opacity = 0
+                        }
+                    }
+                    for sibling in frameView.subviews where sibling !== contentView {
+                        sibling.isHidden = true
+                    }
+                }
             }
         }
         MenuBarWindowPinner.shared.pinWindowTop(window)
@@ -187,37 +292,120 @@ final class MenuBarWindowPinner: NSObject {
     }
 }
 
-/// Content cards stay clear on current macOS so they sit directly on the native
-/// MenuBarExtra glass surface. Older systems get a restrained material fallback.
+/// Content cards use native `.glassEffect(.regular)` on macOS 26+, and a
+/// restrained optical Liquid Glass card surface on earlier macOS versions.
 struct NativeCardMaterialFallbackModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
         if #available(macOS 26.0, *) {
             content
+                .background {
+                    Color.clear
+                        .glassEffect(.regular, in: shape)
+                }
+        } else if reduceTransparency {
+            content
+                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
         } else {
             content
-                .background(.regularMaterial, in: shape)
+                .background {
+                    ZStack {
+                        shape.fill(.thinMaterial)
+                        shape.fill(
+                            isDark
+                                ? Color.white.opacity(0.05)
+                                : Color.white.opacity(0.42)
+                        )
+                    }
+                }
+                .overlay(
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.22 : 0.68),
+                                Color.primary.opacity(isDark ? 0.06 : 0.08),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.6
+                    )
+                )
         }
     }
 }
 
-/// Use Apple's own glass button style on macOS 26+, with standard native
-/// bordered controls as the fallback for earlier deployment targets.
+/// Use Apple's own glass button style on macOS 26+, with rounded-rectangle
+/// Liquid Glass geometry matching SYNQ's 14pt tile radius.
 struct NativeLiquidGlassButtonModifier: ViewModifier {
+    var cornerRadius: CGFloat = 14
+    var isCapsule: Bool = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if isCapsule {
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+            } else {
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle(radius: cornerRadius))
+            }
+        } else if #available(macOS 14.0, *) {
+            if isCapsule {
+                content
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+            } else {
+                content
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.roundedRectangle(radius: cornerRadius))
+            }
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
+struct NativeLiquidGlassCircleButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             content
                 .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-        } else if #available(macOS 14.0, *) {
-            content
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonBorderShape(.circle)
         } else {
-            content.buttonStyle(.bordered)
+            content
+                .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Translucent Liquid Glass window backdrop for SYNQ Settings and auxiliary windows.
+struct LiquidGlassWindowBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+        } else {
+            ZStack {
+                LiquidGlassBackdropView(material: .hudWindow, cornerRadius: 0)
+                (isDark ? Color(white: 0.08, opacity: 0.22) : Color(white: 0.98, opacity: 0.30))
+                    .ignoresSafeArea()
+            }
+            .ignoresSafeArea()
         }
     }
 }

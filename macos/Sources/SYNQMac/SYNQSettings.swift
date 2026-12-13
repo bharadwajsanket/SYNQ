@@ -16,7 +16,7 @@ enum SYNQFeature: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .clipboard: "Clipboard"
+        case .clipboard: "Universal Clipboard"
         case .files: "File transfer"
         case .notifications: "Android notifications"
         case .battery: "Battery status"
@@ -66,6 +66,16 @@ final class SYNQSettings: ObservableObject {
     @Published private(set) var hasCompletedOnboarding: Bool
     @Published private(set) var notificationHistoryEnabled: Bool
     @Published private(set) var clipboardAutoSync: Bool
+    @Published private(set) var clipboardAndroidToMacEnabled: Bool
+    @Published private(set) var clipboardTextEnabled: Bool
+    @Published private(set) var clipboardImagesEnabled: Bool
+    @Published private(set) var clipboardVideosEnabled: Bool
+    @Published private(set) var clipboardDocumentsEnabled: Bool
+    @Published private(set) var clipboardFilesEnabled: Bool
+    @Published private(set) var clipboardSensitiveProtectionEnabled: Bool
+    @Published private(set) var clipboardNotificationsEnabled: Bool
+    @Published private(set) var clipboardMaxTempStorageMB: Int
+    @Published private(set) var clipboardLargeFileThresholdMB: Int
     @Published private(set) var quietModeEnabled: Bool
     @Published private(set) var quietModeUpdatedAt: Int64
     @Published private(set) var batteryAlertWarningThreshold: Int
@@ -80,6 +90,16 @@ final class SYNQSettings: ObservableObject {
         hasCompletedOnboarding = storedDefaults.bool(forKey: "settings.onboarding.completed")
         notificationHistoryEnabled = storedDefaults.bool(forKey: "settings.notificationHistory.enabled")
         clipboardAutoSync = storedDefaults.object(forKey: "settings.clipboard.autoSync") as? Bool ?? true
+        clipboardAndroidToMacEnabled = storedDefaults.object(forKey: "settings.clipboard.androidToMac") as? Bool ?? true
+        clipboardTextEnabled = storedDefaults.object(forKey: "settings.clipboard.textEnabled") as? Bool ?? true
+        clipboardImagesEnabled = storedDefaults.object(forKey: "settings.clipboard.imagesEnabled") as? Bool ?? true
+        clipboardVideosEnabled = storedDefaults.object(forKey: "settings.clipboard.videosEnabled") as? Bool ?? true
+        clipboardDocumentsEnabled = storedDefaults.object(forKey: "settings.clipboard.documentsEnabled") as? Bool ?? true
+        clipboardFilesEnabled = storedDefaults.object(forKey: "settings.clipboard.filesEnabled") as? Bool ?? true
+        clipboardSensitiveProtectionEnabled = storedDefaults.object(forKey: "settings.clipboard.sensitiveProtection") as? Bool ?? true
+        clipboardNotificationsEnabled = storedDefaults.object(forKey: "settings.clipboard.notifications") as? Bool ?? true
+        clipboardMaxTempStorageMB = max(64, min((storedDefaults.object(forKey: "settings.clipboard.maxTempStorageMB") as? NSNumber)?.intValue ?? 512, 2048))
+        clipboardLargeFileThresholdMB = max(10, min((storedDefaults.object(forKey: "settings.clipboard.largeFileThresholdMB") as? NSNumber)?.intValue ?? 50, 500))
         quietModeEnabled = storedDefaults.bool(forKey: "settings.quietMode.enabled")
         quietModeUpdatedAt = Int64(truncating: storedDefaults.object(forKey: "settings.quietMode.updatedAt") as? NSNumber ?? 0)
         batteryAlertWarningThreshold = (storedDefaults.object(forKey: "settings.batteryAlert.warningThreshold") as? NSNumber)?.intValue ?? 20
@@ -129,6 +149,58 @@ final class SYNQSettings: ObservableObject {
     func setClipboardAutoSync(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.clipboard.autoSync")
         clipboardAutoSync = enabled
+    }
+
+    func setClipboardAndroidToMacEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.androidToMac")
+        clipboardAndroidToMacEnabled = enabled
+    }
+
+    func setClipboardTextEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.textEnabled")
+        clipboardTextEnabled = enabled
+    }
+
+    func setClipboardImagesEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.imagesEnabled")
+        clipboardImagesEnabled = enabled
+    }
+
+    func setClipboardVideosEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.videosEnabled")
+        clipboardVideosEnabled = enabled
+    }
+
+    func setClipboardDocumentsEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.documentsEnabled")
+        clipboardDocumentsEnabled = enabled
+    }
+
+    func setClipboardFilesEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.filesEnabled")
+        clipboardFilesEnabled = enabled
+    }
+
+    func setClipboardSensitiveProtectionEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.sensitiveProtection")
+        clipboardSensitiveProtectionEnabled = enabled
+    }
+
+    func setClipboardNotificationsEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.notifications")
+        clipboardNotificationsEnabled = enabled
+    }
+
+    func setClipboardMaxTempStorageMB(_ value: Int) {
+        let clamped = max(64, min(value, 2048))
+        defaults.set(clamped, forKey: "settings.clipboard.maxTempStorageMB")
+        clipboardMaxTempStorageMB = clamped
+    }
+
+    func setClipboardLargeFileThresholdMB(_ value: Int) {
+        let clamped = max(10, min(value, 500))
+        defaults.set(clamped, forKey: "settings.clipboard.largeFileThresholdMB")
+        clipboardLargeFileThresholdMB = clamped
     }
 
     func setQuietModeEnabled(_ enabled: Bool, updatedAt: Int64? = nil) {

@@ -219,4 +219,83 @@ final class FileShareTests: XCTestCase {
         XCTAssertEqual(openedURLs.count, 1)
         XCTAssertEqual(openedURLs.first?.lastPathComponent, "opened.txt")
     }
+
+    func testOutgoingPopoverViewModelCanSendValidation() throws {
+        let file = tempDirectory.appendingPathComponent("test.pdf")
+        try Data("pdf".utf8).write(to: file)
+        let items = inspectSharedFiles([file])
+
+        let settings = SYNQSettings()
+        let pairing = PairingCoordinator(deviceID: "test-mac", deviceName: "MacBook", settings: settings, startListenerOnLaunch: false)
+        defer { pairing.cancel() }
+
+        var dismissed = false
+        let vm = OutgoingPopoverViewModel(
+            items: items,
+            pairing: pairing,
+            onDismiss: { dismissed = true },
+            onResizeWindow: { _ in }
+        )
+
+        // Disconnected state: cannot send
+        XCTAssertFalse(vm.canSend)
+        XCTAssertFalse(vm.isConnected)
+
+        // Empty file list
+        let emptyVM = OutgoingPopoverViewModel(
+            items: [],
+            pairing: pairing,
+            onDismiss: { dismissed = true },
+            onResizeWindow: { _ in }
+        )
+        XCTAssertFalse(emptyVM.canSend)
+    }
+
+    func testOutgoingPopoverViewModelRemoveFileTriggersDismissWhenEmpty() throws {
+        let file1 = tempDirectory.appendingPathComponent("doc1.txt")
+        let file2 = tempDirectory.appendingPathComponent("doc2.txt")
+        try Data("1".utf8).write(to: file1)
+        try Data("2".utf8).write(to: file2)
+        let items = inspectSharedFiles([file1, file2])
+
+        let settings = SYNQSettings()
+        let pairing = PairingCoordinator(deviceID: "test-mac", deviceName: "MacBook", settings: settings, startListenerOnLaunch: false)
+        defer { pairing.cancel() }
+
+        var dismissed = false
+        let vm = OutgoingPopoverViewModel(
+            items: items,
+            pairing: pairing,
+            onDismiss: { dismissed = true },
+            onResizeWindow: { _ in }
+        )
+
+        XCTAssertEqual(vm.validItems.count, 2)
+        XCTAssertFalse(dismissed)
+
+        // Remove 1 file: still 1 remaining, not dismissed
+        vm.removeItem(vm.validItems[0])
+        XCTAssertEqual(vm.validItems.count, 1)
+        XCTAssertFalse(dismissed)
+
+        // Remove last file: dismissed triggered!
+        vm.removeItem(vm.validItems[0])
+        XCTAssertTrue(dismissed)
+    }
+
+    func testFileShareConfirmWindowControllerEscapeDismissal() throws {
+        let file = tempDirectory.appendingPathComponent("sample.png")
+        try Data("png".utf8).write(to: file)
+
+        let settings = SYNQSettings()
+        let pairing = PairingCoordinator(deviceID: "test-mac", deviceName: "MacBook", settings: settings, startListenerOnLaunch: false)
+        defer { pairing.cancel() }
+
+        let controller = FileShareConfirmWindowController(pairing: pairing)
+        controller.present(with: [file])
+
+        // Escape in confirming phase closes window
+        controller.handleEscapeKey()
+        XCTAssertFalse(controller.window?.isVisible ?? false)
+    }
 }

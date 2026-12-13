@@ -76,6 +76,9 @@ class SYNQApplication : Application() {
         pairing.batteryAlertManager = batteryAlertManager
         pairing.androidShareManager = shareManager
         discovery = NsdDiscoveryService(this, LocalDiscoveryIdentity(deviceId, deviceName))
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { UniversalClipboardCacheManager.cleanupOrphanedCaches(this@SYNQApplication) }
+        }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {

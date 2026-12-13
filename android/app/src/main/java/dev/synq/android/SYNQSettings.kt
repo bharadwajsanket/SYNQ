@@ -10,7 +10,7 @@ const val MAX_FAVOURITE_CONTACTS = 30
 private fun contactNumberKey(number: String): String = number.filter(Char::isDigit)
 
 enum class SYNQFeature(val key: String, val title: String) {
-    CLIPBOARD("clipboard", "Clipboard"),
+    CLIPBOARD("clipboard", "Universal Clipboard"),
     FILES("files", "File transfer"),
     NOTIFICATIONS("notifications", "Notification forwarding"),
     BATTERY("battery", "Battery status"),
@@ -49,6 +49,17 @@ data class SYNQSettingsState(
     val customBrowsingPath: String? = null,
     val batteryWarningThreshold: Int = 20,
     val batteryCriticalThreshold: Int = 10,
+    val clipboardTextEnabled: Boolean = true,
+    val clipboardImagesEnabled: Boolean = true,
+    val clipboardVideosEnabled: Boolean = true,
+    val clipboardDocumentsEnabled: Boolean = true,
+    val clipboardFilesEnabled: Boolean = true,
+    val clipboardMacToAndroidEnabled: Boolean = true,
+    val clipboardAndroidToMacEnabled: Boolean = true,
+    val clipboardSensitiveProtectionEnabled: Boolean = true,
+    val clipboardNotificationsEnabled: Boolean = true,
+    val clipboardMaxTempStorageMB: Int = 512,
+    val clipboardLargeFileThresholdMB: Int = 50,
 )
 
 internal fun effectiveFeatureEnabled(
@@ -241,6 +252,63 @@ class SYNQSettings(context: Context, defaultDeviceName: String) {
         mutableState.value = mutableState.value.copy(batteryCriticalThreshold = clamped)
     }
 
+    fun setClipboardTextEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_TEXT_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardTextEnabled = enabled)
+    }
+
+    fun setClipboardImagesEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_IMAGES_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardImagesEnabled = enabled)
+    }
+
+    fun setClipboardVideosEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_VIDEOS_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardVideosEnabled = enabled)
+    }
+
+    fun setClipboardDocumentsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_DOCUMENTS_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardDocumentsEnabled = enabled)
+    }
+
+    fun setClipboardFilesEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_FILES_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardFilesEnabled = enabled)
+    }
+
+    fun setClipboardMacToAndroidEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_MAC_TO_ANDROID, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardMacToAndroidEnabled = enabled)
+    }
+
+    fun setClipboardAndroidToMacEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_ANDROID_TO_MAC, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardAndroidToMacEnabled = enabled)
+    }
+
+    fun setClipboardSensitiveProtectionEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_SENSITIVE_PROTECTION, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardSensitiveProtectionEnabled = enabled)
+    }
+
+    fun setClipboardNotificationsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CLIPBOARD_NOTIFICATIONS, enabled).apply()
+        mutableState.value = mutableState.value.copy(clipboardNotificationsEnabled = enabled)
+    }
+
+    fun setClipboardMaxTempStorageMB(value: Int) {
+        val clamped = value.coerceIn(64, 2048)
+        preferences.edit().putInt(KEY_CLIPBOARD_MAX_TEMP_STORAGE_MB, clamped).apply()
+        mutableState.value = mutableState.value.copy(clipboardMaxTempStorageMB = clamped)
+    }
+
+    fun setClipboardLargeFileThresholdMB(value: Int) {
+        val clamped = value.coerceIn(10, 500)
+        preferences.edit().putInt(KEY_CLIPBOARD_LARGE_FILE_THRESHOLD_MB, clamped).apply()
+        mutableState.value = mutableState.value.copy(clipboardLargeFileThresholdMB = clamped)
+    }
+
     @Synchronized
     fun removeFavouriteContact(id: String) {
         val updated = mutableState.value.favouriteContacts.filterNot { it.id == id }
@@ -325,6 +393,17 @@ class SYNQSettings(context: Context, defaultDeviceName: String) {
             customBrowsingPath = preferences.getString(KEY_CUSTOM_BROWSING_PATH, null),
             batteryWarningThreshold = preferences.getInt(KEY_BATTERY_WARNING_THRESHOLD, 20),
             batteryCriticalThreshold = preferences.getInt(KEY_BATTERY_CRITICAL_THRESHOLD, 10),
+            clipboardTextEnabled = preferences.getBoolean(KEY_CLIPBOARD_TEXT_ENABLED, true),
+            clipboardImagesEnabled = preferences.getBoolean(KEY_CLIPBOARD_IMAGES_ENABLED, true),
+            clipboardVideosEnabled = preferences.getBoolean(KEY_CLIPBOARD_VIDEOS_ENABLED, true),
+            clipboardDocumentsEnabled = preferences.getBoolean(KEY_CLIPBOARD_DOCUMENTS_ENABLED, true),
+            clipboardFilesEnabled = preferences.getBoolean(KEY_CLIPBOARD_FILES_ENABLED, true),
+            clipboardMacToAndroidEnabled = preferences.getBoolean(KEY_CLIPBOARD_MAC_TO_ANDROID, true),
+            clipboardAndroidToMacEnabled = preferences.getBoolean(KEY_CLIPBOARD_ANDROID_TO_MAC, true),
+            clipboardSensitiveProtectionEnabled = preferences.getBoolean(KEY_CLIPBOARD_SENSITIVE_PROTECTION, true),
+            clipboardNotificationsEnabled = preferences.getBoolean(KEY_CLIPBOARD_NOTIFICATIONS, true),
+            clipboardMaxTempStorageMB = preferences.getInt(KEY_CLIPBOARD_MAX_TEMP_STORAGE_MB, 512).coerceIn(64, 2048),
+            clipboardLargeFileThresholdMB = preferences.getInt(KEY_CLIPBOARD_LARGE_FILE_THRESHOLD_MB, 50).coerceIn(10, 500),
         )
     }
 
@@ -355,5 +434,16 @@ class SYNQSettings(context: Context, defaultDeviceName: String) {
         private const val KEY_CUSTOM_BROWSING_PATH = "files.custom_browsing_path"
         private const val KEY_BATTERY_WARNING_THRESHOLD = "battery.warning_threshold"
         private const val KEY_BATTERY_CRITICAL_THRESHOLD = "battery.critical_threshold"
+        private const val KEY_CLIPBOARD_TEXT_ENABLED = "clipboard.text_enabled"
+        private const val KEY_CLIPBOARD_IMAGES_ENABLED = "clipboard.images_enabled"
+        private const val KEY_CLIPBOARD_VIDEOS_ENABLED = "clipboard.videos_enabled"
+        private const val KEY_CLIPBOARD_DOCUMENTS_ENABLED = "clipboard.documents_enabled"
+        private const val KEY_CLIPBOARD_FILES_ENABLED = "clipboard.files_enabled"
+        private const val KEY_CLIPBOARD_MAC_TO_ANDROID = "clipboard.mac_to_android"
+        private const val KEY_CLIPBOARD_ANDROID_TO_MAC = "clipboard.android_to_mac"
+        private const val KEY_CLIPBOARD_SENSITIVE_PROTECTION = "clipboard.sensitive_protection"
+        private const val KEY_CLIPBOARD_NOTIFICATIONS = "clipboard.notifications"
+        private const val KEY_CLIPBOARD_MAX_TEMP_STORAGE_MB = "clipboard.max_temp_storage_mb"
+        private const val KEY_CLIPBOARD_LARGE_FILE_THRESHOLD_MB = "clipboard.large_file_threshold_mb"
     }
 }

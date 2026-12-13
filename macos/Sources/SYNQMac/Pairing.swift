@@ -153,6 +153,35 @@ private struct FileOfferPayload: Codable {
     let mimeType: String
     let size: Int64
     let sha256: String
+    var purpose: String? = nil
+    var clipboardBatchId: String? = nil
+    var clipboardIndex: Int? = nil
+    var clipboardCount: Int? = nil
+    var clipboardContentHash: String? = nil
+    var clipboardCategory: String? = nil
+    var clipboardOrigin: String? = nil
+}
+
+private struct ClipboardOfferMetadata {
+    let batchId: String
+    let index: Int
+    let count: Int
+    let contentHash: String
+    let category: String
+    let origin: String
+    let isTemporaryStagedFile: Bool
+}
+
+private struct QueuedOutgoingItem {
+    let url: URL
+    let clipboard: ClipboardOfferMetadata?
+}
+
+private struct IncomingClipboardBatch {
+    let batchId: String
+    let expectedCount: Int
+    let contentHash: String?
+    var receivedItems: [(index: Int, url: URL, mimeType: String, category: UniversalClipboardCategory)] = []
 }
 
 private struct FileCompletePayload: Codable {
@@ -257,6 +286,13 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         defer { completionHandler() }
+        if let revealPath = response.notification.request.content.userInfo["revealPath"] as? String {
+            let url = URL(fileURLWithPath: revealPath)
+            if FileManager.default.fileExists(atPath: url.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            return
+        }
         if response.notification.request.content.categoryIdentifier == "synq.link.notification" {
             if let urlString = response.notification.request.content.userInfo["url"] as? String,
                let url = URL(string: urlString) {
@@ -399,8 +435,10 @@ final class PairingCoordinator: ObservableObject {
     private var outgoingFileSources: [String: URL] = [:]
     private var fileOperationID: UUID?
     private var filePreparationCancellation: FileCancellationToken?
-    private var outgoingFileQueue: [URL] = []
+    private var outgoingFileQueue: [QueuedOutgoingItem] = []
     private var currentOutgoingTransferID: String?
+    private let clipboardSyncEngine = ClipboardSyncEngine()
+    private var incomingClipboardBatches: [String: IncomingClipboardBatch] = [:]
     private var fileTransferWindow: FileTransferWindowController?
     private var fileDropWindow: FileDropWindowController?
     private var fileShareConfirmWindow: FileShareConfirmWindowController?
@@ -511,7 +549,9 @@ final class PairingCoordinator: ObservableObject {
                     } else {
                         self.mediaController.refresh()
                     }
-                    if !self.featureEnabled(.clipboard) { self.clearClipboardSendStatus() }
+                    if !self.featureEnabled(.clipboard) {
+                        self.disableUniversalClipboardAndCleanup()
+                    }
                     if !self.featureEnabled(.notifications) { self.clearRemoteCall() }
                     if !self.featureEnabled(.calls) {
                         self.clearPendingCall()
@@ -984,28 +1024,28 @@ final class PairingCoordinator: ObservableObject {
         guard clipboardSendID == nil else { return }
 
         let pasteboard = NSPasteboard.general
-        let now = ProcessInfo.processInfo.systemUptime
-        let lastText = lastSentClipboard?.text
-        let lastTime = lastSentClipboard?.time ?? 0
+        let currentChangeCount = pasteboard.changeCount
+        guard currentChangeCount != lastObservedChangeCount else { return }
+        lastObservedChangeCount = currentChangeCount
 
-        let result = evaluateClipboardAutoSync(
-            pasteboard: pasteboard,
-            autoSyncEnabled: settings.clipboardAutoSync,
-            featureAvailable: isFeatureAvailable(.clipboard),
-            isConnected: isConnected,
-            lastChangeCount: lastObservedChangeCount,
-            lastReceivedChangeCount: lastReceivedChangeCount,
-            lastAutoSentChangeCount: lastAutoSentChangeCount,
-            lastSentText: lastText,
-            lastSentTime: lastTime,
-            currentTime: now
-        )
+        guard currentChangeCount != lastReceivedChangeCount else { return }
+        guard currentChangeCount != lastAutoSentChangeCount else { return }
 
-        lastObservedChangeCount = result.changeCount
-
-        guard result.decision.shouldSend, let text = result.text else { return }
-        lastAutoSentChangeCount = result.changeCount
-        sendClipboardPayload(text: text, html: result.html, current: current, isAutoSync: true)
+        let extraction = MacPasteboardExtractor.extract(from: pasteboard, settings: settings)
+        switch extraction {
+        case .empty, .concealed:
+            return
+        case let .text(text, html, contentHash):
+            guard !clipboardSyncEngine.shouldSuppressOutgoing(contentHash: contentHash) else { return }
+            lastAutoSentChangeCount = currentChangeCount
+            clipboardSyncEngine.recordSent(contentHash: contentHash)
+            sendClipboardPayload(text: text, html: html, current: current, isAutoSync: true)
+        case let .files(items, contentHash):
+            guard !clipboardSyncEngine.shouldSuppressOutgoing(contentHash: contentHash) else { return }
+            lastAutoSentChangeCount = currentChangeCount
+            clipboardSyncEngine.recordSent(contentHash: contentHash)
+            sendClipboardFiles(items, contentHash: contentHash, isAutoSync: true)
+        }
     }
 
     func sendClipboard() {
@@ -1014,37 +1054,58 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         guard isFeatureAvailable(.clipboard) else {
-            setTransientClipboardStatus("Clipboard is turned off on one of your devices")
+            setTransientClipboardStatus("Universal Clipboard is turned off on one of your devices")
             return
         }
         let pasteboard = NSPasteboard.general
-        let types = pasteboard.types ?? []
-        guard !types.isEmpty else {
-            setTransientClipboardStatus("Clipboard is empty")
-            return
+        let extraction = MacPasteboardExtractor.extract(from: pasteboard, settings: settings)
+        switch extraction {
+        case .empty:
+            setTransientClipboardStatus("Clipboard has no supported content")
+        case .concealed:
+            setTransientClipboardStatus("Skipped sensitive clipboard content")
+        case let .text(text, html, contentHash):
+            guard clipboardSendID == nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let last = lastSentClipboard, last.text == text, (now - last.time) < 3.0 {
+                setTransientClipboardStatus("Already sent to Android")
+                return
+            }
+            clipboardSyncEngine.recordSent(contentHash: contentHash, at: now)
+            sendClipboardPayload(text: text, html: html, current: current, isAutoSync: false)
+        case let .files(items, contentHash):
+            clipboardSyncEngine.recordSent(contentHash: contentHash)
+            sendClipboardFiles(items, contentHash: contentHash, isAutoSync: false)
         }
-        guard let text = pasteboard.string(forType: .string) else {
-            setTransientClipboardStatus("Clipboard does not contain text. Send files using file transfer.")
-            return
-        }
-        guard !text.isEmpty else {
-            setTransientClipboardStatus("Clipboard text is empty")
-            return
-        }
-        guard clipboardTextFits(text) else {
-            setTransientClipboardStatus("Clipboard exceeds 32 KiB. Send large text as a file.")
-            return
-        }
-        guard clipboardSendID == nil else { return }
+    }
 
-        let now = ProcessInfo.processInfo.systemUptime
-        if let last = lastSentClipboard, last.text == text, (now - last.time) < 3.0 {
-            setTransientClipboardStatus("Already sent to Android")
-            return
+    private func sendClipboardFiles(_ items: [UniversalClipboardStagedItem], contentHash: String, isAutoSync: Bool) {
+        guard !items.isEmpty else { return }
+        let batchID = UUID().uuidString.lowercased()
+        let count = items.count
+        let queued = items.enumerated().map { index, item in
+            QueuedOutgoingItem(
+                url: item.url,
+                clipboard: ClipboardOfferMetadata(
+                    batchId: batchID,
+                    index: index,
+                    count: count,
+                    contentHash: contentHash,
+                    category: item.category.rawValue,
+                    origin: "macos",
+                    isTemporaryStagedFile: item.isTemporaryStagedFile
+                )
+            )
         }
-
-        let html = pasteboard.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
-        sendClipboardPayload(text: text, html: html, current: current, isAutoSync: false)
+        // Cancel any older queued clipboard items so a newer copy supersedes cleanly
+        outgoingFileQueue.removeAll(where: { $0.clipboard != nil })
+        outgoingFileQueue.append(contentsOf: queued)
+        clipboardStatus = count == 1
+            ? (isAutoSync ? "Syncing \(items[0].category.displayLabel.lowercased()) to Android…" : "Sending to Android…")
+            : "Syncing \(count) items to Android…"
+        if currentOutgoingTransferID == nil && filePreparationCancellation == nil {
+            processNextQueuedOutgoingFile()
+        }
     }
 
     private func sendClipboardPayload(text: String, html: String?, current: Session, isAutoSync: Bool) {
@@ -1094,6 +1155,31 @@ final class PairingCoordinator: ObservableObject {
         }
         clipboardStatusClearWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func disableUniversalClipboardAndCleanup() {
+        stopClipboardMonitor()
+        clearClipboardSendStatus()
+        outgoingFileQueue.removeAll(where: { $0.clipboard != nil })
+        let activeClipboardOutgoing = outgoingFiles.filter { $0.value.isClipboardOffer }.map(\.key)
+        for id in activeClipboardOutgoing {
+            markTransferCancelled(id)
+            session?.send(PairingMessage(kind: "files.cancel", sessionId: session?.id ?? "", transferId: id))
+            if let t = outgoingFiles.removeValue(forKey: id) {
+                t.cancel()
+                t.cleanupTemporaryStagingIfNeeded()
+            }
+            if currentOutgoingTransferID == id { currentOutgoingTransferID = nil }
+        }
+        let activeClipboardIncoming = incomingFiles.filter { $0.value.isClipboardOffer }.map(\.key)
+        for id in activeClipboardIncoming {
+            markTransferCancelled(id)
+            session?.send(PairingMessage(kind: "files.cancel", sessionId: session?.id ?? "", transferId: id))
+            incomingFiles.removeValue(forKey: id)?.cancel()
+        }
+        incomingClipboardBatches.removeAll()
+        clipboardSyncEngine.reset()
+        UniversalClipboardCacheManager.shared.clearAll()
     }
 
     private func clearClipboardSendStatus() {
@@ -1531,7 +1617,10 @@ final class PairingCoordinator: ObservableObject {
         ))
     }
 
-    func sendFiles(_ urls: [URL]) {
+    @Published private(set) var suppressTransferWindowPresentation = false
+
+    func sendFiles(_ urls: [URL], showTransferWindow: Bool = true) {
+        suppressTransferWindowPresentation = !showTransferWindow
         guard session != nil, case .connected = state else {
             fileTransferStatus = "Not connected — file was not sent"
             return
@@ -1549,7 +1638,7 @@ final class PairingCoordinator: ObservableObject {
             }
             return
         }
-        outgoingFileQueue.append(contentsOf: filtered.valid)
+        outgoingFileQueue.append(contentsOf: filtered.valid.map { QueuedOutgoingItem(url: $0, clipboard: nil) })
         beginFileTransferUI()
         if currentOutgoingTransferID == nil && filePreparationCancellation == nil {
             processNextQueuedOutgoingFile()
@@ -1651,22 +1740,44 @@ final class PairingCoordinator: ObservableObject {
             return
         }
 
-        let url = outgoingFileQueue.removeFirst()
+        let queuedItem = outgoingFileQueue.removeFirst()
+        let url = queuedItem.url
+        let isClipboard = queuedItem.clipboard != nil
+        if isClipboard && !isFeatureAvailable(.clipboard) {
+            processNextQueuedOutgoingFile()
+            return
+        }
+        if !isClipboard && !isFeatureAvailable(.files) {
+            outgoingFileQueue.removeAll(where: { $0.clipboard == nil })
+            currentOutgoingTransferID = nil
+            fileTransferActive = fileTransfers.values.contains(where: { $0.active })
+            fileTransferStatus = "File transfer is turned off on one of your devices"
+            return
+        }
+
         let expectedSessionID = current.id
         let operationID = UUID()
         let preparationCancellation = FileCancellationToken()
         fileOperationID = operationID
         filePreparationCancellation = preparationCancellation
-        beginFileTransferUI()
+        if !isClipboard {
+            beginFileTransferUI()
+        }
 
         let remaining = outgoingFileQueue.count
         let queueSuffix = remaining > 0 ? " (\(remaining) more queued)" : ""
-        fileTransferStatus = "Preparing \(url.lastPathComponent)…\(queueSuffix)"
-        diagnostics.record(category: "transfer", event: "send_started")
+        if !isClipboard {
+            fileTransferStatus = "Preparing \(url.lastPathComponent)…\(queueSuffix)"
+            diagnostics.record(category: "transfer", event: "send_started")
+        }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let transfer = try OutgoingFileTransfer(url: url, cancellation: preparationCancellation)
+                let transfer = try OutgoingFileTransfer(
+                    url: url,
+                    cancellation: preparationCancellation,
+                    clipboard: queuedItem.clipboard
+                )
                 DispatchQueue.main.async {
                     guard let self, self.fileOperationID == operationID,
                           let current = self.session, current.id == expectedSessionID,
@@ -1678,12 +1789,14 @@ final class PairingCoordinator: ObservableObject {
                         let encrypted = try encrypt(payload, key: current.pairingKey!)
                         self.outgoingFiles[transfer.transferID] = transfer
                         self.outgoingFileSources[transfer.transferID] = url
-                        self.updateFileTransfer(
-                            id: transfer.transferID,
-                            name: transfer.displayName,
-                            status: "Waiting for Android…",
-                            active: true
-                        )
+                        if !isClipboard {
+                            self.updateFileTransfer(
+                                id: transfer.transferID,
+                                name: transfer.displayName,
+                                status: "Waiting for Android…",
+                                active: true
+                            )
+                        }
                         current.send(PairingMessage(
                             kind: "files.offer",
                             sessionId: current.id,
@@ -1692,9 +1805,13 @@ final class PairingCoordinator: ObservableObject {
                             ciphertext: encrypted.ciphertext,
                             transferId: transfer.transferID
                         ))
-                        self.fileTransferStatus = "Waiting for Android…\(queueSuffix)"
+                        if !isClipboard {
+                            self.fileTransferStatus = "Waiting for Android…\(queueSuffix)"
+                        }
                     } catch {
-                        self.fileTransferStatus = "Could not prepare \(url.lastPathComponent)"
+                        if !isClipboard {
+                            self.fileTransferStatus = "Could not prepare \(url.lastPathComponent)"
+                        }
                         self.currentOutgoingTransferID = nil
                         self.processNextQueuedOutgoingFile()
                     }
@@ -1776,6 +1893,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func showFileTransferWindow(forActiveTransfer: Bool = false) {
+        suppressTransferWindowPresentation = false
         if fileTransferWindow == nil {
             fileTransferWindow = FileTransferWindowController(pairing: self)
         }
@@ -1863,7 +1981,9 @@ final class PairingCoordinator: ObservableObject {
     private func beginFileTransferUI() {
         fileTransferActive = true
         fileTransferWindow?.dismissManager.transferDidBegin()
-        showFileTransferWindow(forActiveTransfer: true)
+        if !suppressTransferWindowPresentation {
+            showFileTransferWindow(forActiveTransfer: true)
+        }
     }
 
     private func startListener() {
@@ -2252,7 +2372,9 @@ final class PairingCoordinator: ObservableObject {
                       message.sessionId == current.id,
                       let messageID = message.messageId,
                       current.acceptMessageID(messageID) else { throw PairingError.invalidMessage }
-                guard isFeatureAvailable(.clipboard) else {
+                guard isFeatureAvailable(.clipboard),
+                      settings.clipboardAndroidToMacEnabled,
+                      settings.clipboardTextEnabled else {
                     current.send(PairingMessage(kind: "clipboard.rejected", sessionId: current.id, messageId: messageID))
                     return
                 }
@@ -2282,11 +2404,17 @@ final class PairingCoordinator: ObservableObject {
                 if let html {
                     pasteboard.setString(html, forType: .html)
                 }
+                let receivedHash = MacPasteboardExtractor.sha256Hex(Data((text + (html ?? "")).utf8))
+                self.clipboardSyncEngine.recordReceived(contentHash: receivedHash)
                 self.lastReceivedChangeCount = pasteboard.changeCount
                 self.lastObservedChangeCount = pasteboard.changeCount
                 self.lastSentClipboard = (text: text, time: ProcessInfo.processInfo.systemUptime)
                 current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
-                self.setTransientClipboardStatus("Clipboard received from Android")
+                self.setTransientClipboardStatus("Copied from Android")
+                UniversalClipboardPasteboardWriter.postCopiedFromAndroidNotification(
+                    description: "Text copied",
+                    notificationsEnabled: self.settings.clipboardNotificationsEnabled
+                )
                 if self.isFeatureAvailable(.links), !self.settings.quietModeEnabled, let link = detectSmartLink(text) {
                     self.quickActions.handleReceivedClipboardLink(link)
                 }
@@ -2526,15 +2654,6 @@ final class PairingCoordinator: ObservableObject {
                     self?.onContactsSyncError?("Android couldn't read contacts. Check Contacts permission and try syncing again.")
                 }
             case "files.offer":
-                guard featureEnabled(.files, current: current) else {
-                    current.send(PairingMessage(
-                        kind: "files.rejected",
-                        sessionId: current.id,
-                        transferId: message.transferId
-                    ))
-                    sendFeatureState()
-                    return
-                }
                 guard case .connected = state,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
@@ -2550,8 +2669,47 @@ final class PairingCoordinator: ObservableObject {
                       Data(base64Encoded: offer.sha256)?.count == 32 else {
                     throw PairingError.invalidMessage
                 }
+                let isClipboardOffer = (offer.purpose == "clipboard")
+                if isClipboardOffer {
+                    guard featureEnabled(.clipboard, current: current),
+                          settings.clipboardAndroidToMacEnabled else {
+                        current.send(PairingMessage(
+                            kind: "files.rejected",
+                            sessionId: current.id,
+                            transferId: offer.transferId
+                        ))
+                        return
+                    }
+                    let cat = UniversalClipboardCategory(rawValue: offer.clipboardCategory ?? "")
+                        ?? UniversalClipboardMimeDetector.category(for: URL(fileURLWithPath: offer.name), mimeType: offer.mimeType)
+                    guard MacPasteboardExtractor.isCategoryEnabled(cat, settings: settings) else {
+                        current.send(PairingMessage(
+                            kind: "files.rejected",
+                            sessionId: current.id,
+                            transferId: offer.transferId
+                        ))
+                        return
+                    }
+                } else {
+                    guard featureEnabled(.files, current: current) else {
+                        current.send(PairingMessage(
+                            kind: "files.rejected",
+                            sessionId: current.id,
+                            transferId: offer.transferId
+                        ))
+                        sendFeatureState()
+                        return
+                    }
+                }
                 guard incomingFiles[offer.transferId] == nil else { throw PairingError.invalidMessage }
-                let dirAccess = settings.receiveDirectoryAccess()
+                let dirAccess: ReceiveDirectoryAccess
+                if isClipboardOffer {
+                    let batchID = offer.clipboardBatchId ?? offer.transferId
+                    let batchDir = UniversalClipboardCacheManager.shared.incomingBatchDirectory(batchID: batchID)
+                    dirAccess = ReceiveDirectoryAccess(url: batchDir, scoped: false)
+                } else {
+                    dirAccess = settings.receiveDirectoryAccess()
+                }
                 let availableCapacity = (try? dirAccess.url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? Int64.max
                 if availableCapacity < offer.size {
                     current.send(PairingMessage(
@@ -2559,33 +2717,39 @@ final class PairingCoordinator: ObservableObject {
                         sessionId: current.id,
                         transferId: offer.transferId
                     ))
-                    fileTransferStatus = "Insufficient disk space on Mac"
-                    updateFileTransfer(id: offer.transferId, name: offer.name, status: fileTransferStatus!, active: false)
+                    if !isClipboardOffer {
+                        fileTransferStatus = "Insufficient disk space on Mac"
+                        updateFileTransfer(id: offer.transferId, name: offer.name, status: fileTransferStatus!, active: false)
+                    }
                     return
                 }
                 let transfer = try IncomingFileTransfer(offer: offer, directoryAccess: dirAccess)
                 incomingFiles[offer.transferId] = transfer
-                fileOperationID = UUID()
-                beginFileTransferUI()
-                fileTransferStatus = "Receiving \(transfer.displayName): \(transfer.progressStatus(force: true)!)"
-                updateFileTransfer(
-                    id: offer.transferId,
-                    name: transfer.displayName,
-                    status: fileTransferStatus!,
-                    active: true,
-                    fileSize: offer.size,
-                    progressPercent: 0.0,
-                    transferredBytes: 0,
-                    transferSpeed: nil,
-                    estimatedTimeRemaining: nil,
-                    phase: .connecting
-                )
+                if !isClipboardOffer {
+                    fileOperationID = UUID()
+                    beginFileTransferUI()
+                    fileTransferStatus = "Receiving \(transfer.displayName): \(transfer.progressStatus(force: true)!)"
+                    updateFileTransfer(
+                        id: offer.transferId,
+                        name: transfer.displayName,
+                        status: fileTransferStatus!,
+                        active: true,
+                        fileSize: offer.size,
+                        progressPercent: 0.0,
+                        transferredBytes: 0,
+                        transferSpeed: nil,
+                        estimatedTimeRemaining: nil,
+                        phase: .connecting
+                    )
+                } else {
+                    clipboardStatus = "Receiving \(transfer.displayName) from Android…"
+                }
                 current.send(PairingMessage(
                     kind: "files.accept",
                     sessionId: current.id,
                     transferId: offer.transferId
                 ))
-                NSLog("PLUGIN file accepted name=%@ size=%lld", transfer.displayName, offer.size)
+                NSLog("PLUGIN file accepted name=%@ size=%lld clipboard=%d", transfer.displayName, offer.size, isClipboardOffer ? 1 : 0)
             case "files.chunk":
                 if let transferID = message.transferId,
                    incomingFiles[transferID] == nil,
@@ -2603,7 +2767,7 @@ final class PairingCoordinator: ObservableObject {
                     throw PairingError.invalidMessage
                 }
                 try transfer.append(chunk, sequence: sequence)
-                if let progress = transfer.progressStatus() {
+                if !transfer.isClipboardOffer, let progress = transfer.progressStatus() {
                     fileTransferStatus = "Receiving \(transfer.displayName): \(progress)"
                     let percent = transfer.expectedSize > 0 ? (Double(transfer.receivedSize) / Double(transfer.expectedSize)) * 100.0 : nil
                     updateFileTransfer(
@@ -2634,38 +2798,44 @@ final class PairingCoordinator: ObservableObject {
                     if cancelledTransferIDs.contains(completion.transferId) { return }
                     throw PairingError.invalidMessage
                 }
-                fileTransferStatus = "Verifying file integrity…"
-                updateFileTransfer(
-                    id: completion.transferId,
-                    name: transfer.displayName,
-                    status: fileTransferStatus!,
-                    active: true,
-                    fileSize: transfer.expectedSize,
-                    progressPercent: 100.0,
-                    transferredBytes: transfer.receivedSize,
-                    transferSpeed: nil,
-                    estimatedTimeRemaining: 0,
-                    phase: .verifying
-                )
-                do {
-                    let destination = try transfer.finish(expectedHash: completion.sha256)
-                    let folder = destination.deletingLastPathComponent().path
-                    fileTransferStatus = "Saved \(transfer.displayName) to \(folder)"
+                if !transfer.isClipboardOffer {
+                    fileTransferStatus = "Verifying file integrity…"
                     updateFileTransfer(
                         id: completion.transferId,
                         name: transfer.displayName,
                         status: fileTransferStatus!,
-                        active: false,
+                        active: true,
                         fileSize: transfer.expectedSize,
-                        destinationURL: destination,
                         progressPercent: 100.0,
-                        transferredBytes: transfer.expectedSize,
+                        transferredBytes: transfer.receivedSize,
                         transferSpeed: nil,
                         estimatedTimeRemaining: 0,
-                        phase: .completed
+                        phase: .verifying
                     )
-                    fileTransferActive = fileTransfers.values.contains(where: { $0.active })
-                    fileOperationID = nil
+                }
+                do {
+                    let destination = try transfer.finish(expectedHash: completion.sha256)
+                    if transfer.isClipboardOffer {
+                        handleCompletedIncomingClipboardFile(transfer: transfer, destination: destination)
+                    } else {
+                        let folder = destination.deletingLastPathComponent().path
+                        fileTransferStatus = "Saved \(transfer.displayName) to \(folder)"
+                        updateFileTransfer(
+                            id: completion.transferId,
+                            name: transfer.displayName,
+                            status: fileTransferStatus!,
+                            active: false,
+                            fileSize: transfer.expectedSize,
+                            destinationURL: destination,
+                            progressPercent: 100.0,
+                            transferredBytes: transfer.expectedSize,
+                            transferSpeed: nil,
+                            estimatedTimeRemaining: 0,
+                            phase: .completed
+                        )
+                        fileTransferActive = fileTransfers.values.contains(where: { $0.active })
+                        fileOperationID = nil
+                    }
                     current.send(PairingMessage(
                         kind: "files.complete.ack",
                         sessionId: current.id,
@@ -2674,16 +2844,20 @@ final class PairingCoordinator: ObservableObject {
                     NSLog("PLUGIN file received name=%@", transfer.displayName)
                 } catch {
                     transfer.cancel()
-                    fileTransferStatus = "File verification failed"
-                    updateFileTransfer(
-                        id: completion.transferId,
-                        name: transfer.displayName,
-                        status: fileTransferStatus!,
-                        active: false,
-                        fileSize: transfer.expectedSize,
-                        progressPercent: nil,
-                        phase: .failed
-                    )
+                    if transfer.isClipboardOffer {
+                        setTransientClipboardStatus("Clipboard transfer verification failed")
+                    } else {
+                        fileTransferStatus = "File verification failed"
+                        updateFileTransfer(
+                            id: completion.transferId,
+                            name: transfer.displayName,
+                            status: fileTransferStatus!,
+                            active: false,
+                            fileSize: transfer.expectedSize,
+                            progressPercent: nil,
+                            phase: .failed
+                        )
+                    }
                     throw error
                 }
             case "files.accept":
@@ -2694,7 +2868,9 @@ final class PairingCoordinator: ObservableObject {
                       message.sessionId == current.id,
                       let transferID = message.transferId,
                       let transfer = outgoingFiles[transferID] else { throw PairingError.invalidMessage }
-                updateFileTransfer(id: transferID, name: transfer.displayName, status: "Sending \(transfer.displayName)…", active: true)
+                if !transfer.isClipboardOffer {
+                    updateFileTransfer(id: transferID, name: transfer.displayName, status: "Sending \(transfer.displayName)…", active: true)
+                }
                 transfer.send(
                     through: current,
                     key: current.pairingKey!,
@@ -2702,8 +2878,12 @@ final class PairingCoordinator: ObservableObject {
                         guard let self, self.outgoingFiles[transferID] === transfer,
                               !transfer.isCancelled,
                               !self.cancelledTransferIDs.contains(transferID) else { return }
-                        self.fileTransferStatus = value
-                        self.updateFileTransfer(id: transferID, name: transfer.displayName, status: value, active: true)
+                        if transfer.isClipboardOffer {
+                            self.clipboardStatus = "Syncing \(transfer.displayName)…"
+                        } else {
+                            self.fileTransferStatus = value
+                            self.updateFileTransfer(id: transferID, name: transfer.displayName, status: value, active: true)
+                        }
                     },
                     completion: { [weak self, weak current] result in
                         guard let self, let current, self.session === current else { return }
@@ -2715,22 +2895,31 @@ final class PairingCoordinator: ObservableObject {
                             current.send(completion)
                         case .failure:
                             self.outgoingFiles.removeValue(forKey: transferID)
+                            transfer.cleanupTemporaryStagingIfNeeded()
                             if self.currentOutgoingTransferID == transferID {
                                 self.currentOutgoingTransferID = nil
                             }
                             if transfer.isCancelled {
-                                self.fileTransferStatus = "Transfer cancelled"
-                                self.markFileTransferFinished(id: transferID, status: "Transfer cancelled")
+                                if !transfer.isClipboardOffer {
+                                    self.fileTransferStatus = "Transfer cancelled"
+                                    self.markFileTransferFinished(id: transferID, status: "Transfer cancelled")
+                                }
                                 self.fileTransferActive = self.fileTransfers.values.contains(where: { $0.active })
                                 self.fileOperationID = nil
                                 self.processNextQueuedOutgoingFile()
                                 return
                             } else {
-                                self.fileTransferStatus = "File transfer failed"
+                                if transfer.isClipboardOffer {
+                                    self.setTransientClipboardStatus("Clipboard sync failed")
+                                } else {
+                                    self.fileTransferStatus = "File transfer failed"
+                                }
                             }
                             self.fileTransferActive = self.fileTransfers.values.contains(where: { $0.active })
                             self.fileOperationID = nil
-                            self.updateFileTransfer(id: transferID, name: transfer.displayName, status: self.fileTransferStatus!, active: false)
+                            if !transfer.isClipboardOffer {
+                                self.updateFileTransfer(id: transferID, name: transfer.displayName, status: self.fileTransferStatus!, active: false)
+                            }
                             self.processNextQueuedOutgoingFile()
                         }
                     }
@@ -2739,29 +2928,40 @@ final class PairingCoordinator: ObservableObject {
                 guard let transferID = message.transferId,
                       let transfer = outgoingFiles.removeValue(forKey: transferID) else { return }
                 transfer.cancel()
+                transfer.cleanupTemporaryStagingIfNeeded()
                 markTransferCancelled(transferID)
-                markFileTransferFinished(id: transferID, status: "File transfer is turned off on Android")
+                if transfer.isClipboardOffer {
+                    setTransientClipboardStatus("Clipboard rejected on Android")
+                    outgoingFileQueue.removeAll(where: { $0.clipboard != nil })
+                } else {
+                    markFileTransferFinished(id: transferID, status: "File transfer is turned off on Android")
+                    outgoingFileQueue.removeAll(where: { $0.clipboard == nil })
+                    fileTransferStatus = "File transfer is turned off on Android"
+                }
                 fileOperationID = nil
                 filePreparationCancellation = nil
                 if currentOutgoingTransferID == transferID {
                     currentOutgoingTransferID = nil
                 }
-                outgoingFileQueue.removeAll()
-                fileTransferStatus = "File transfer is turned off on Android"
                 fileTransferActive = fileTransfers.values.contains(where: { $0.active })
             case "files.complete.ack":
                 guard let transferID = message.transferId,
                       let transfer = outgoingFiles.removeValue(forKey: transferID) else { return }
                 outgoingFileSources.removeValue(forKey: transferID)
-                fileTransferStatus = "\(transfer.displayName) saved on Android"
-                updateFileTransfer(id: transferID, name: transfer.displayName, status: fileTransferStatus!, active: false)
+                transfer.cleanupTemporaryStagingIfNeeded()
+                if transfer.isClipboardOffer {
+                    setTransientClipboardStatus("Synced \(transfer.displayName) to Android")
+                } else {
+                    fileTransferStatus = "\(transfer.displayName) saved on Android"
+                    updateFileTransfer(id: transferID, name: transfer.displayName, status: fileTransferStatus!, active: false)
+                }
                 fileTransferActive = fileTransfers.values.contains(where: { $0.active })
                 fileOperationID = nil
                 filePreparationCancellation = nil
                 if currentOutgoingTransferID == transferID {
                     currentOutgoingTransferID = nil
                 }
-                NSLog("PLUGIN file sent name=%@", transfer.displayName)
+                NSLog("PLUGIN file sent name=%@ clipboard=%d", transfer.displayName, transfer.isClipboardOffer ? 1 : 0)
                 processNextQueuedOutgoingFile()
             case "files.cancel":
                 guard let transferID = message.transferId else { return }
@@ -2928,6 +3128,65 @@ final class PairingCoordinator: ObservableObject {
         if hadActiveTransfers {
             diagnostics.record(category: "transfer", event: "interrupted", outcome: "retry_available")
         }
+    }
+
+    private func handleCompletedIncomingClipboardFile(transfer: IncomingFileTransfer, destination: URL) {
+        let batchId = transfer.offer.clipboardBatchId ?? transfer.offer.transferId
+        let expectedCount = max(1, transfer.offer.clipboardCount ?? 1)
+        let index = transfer.offer.clipboardIndex ?? 0
+        let mimeType = transfer.offer.mimeType
+        let category = UniversalClipboardCategory(rawValue: transfer.offer.clipboardCategory ?? "")
+            ?? UniversalClipboardMimeDetector.category(for: destination, mimeType: mimeType)
+
+        var batch = incomingClipboardBatches[batchId] ?? IncomingClipboardBatch(
+            batchId: batchId,
+            expectedCount: expectedCount,
+            contentHash: transfer.offer.clipboardContentHash
+        )
+        batch.receivedItems.append((index: index, url: destination, mimeType: mimeType, category: category))
+        incomingClipboardBatches[batchId] = batch
+
+        guard batch.receivedItems.count >= batch.expectedCount else {
+            clipboardStatus = "Receiving \(batch.receivedItems.count) of \(batch.expectedCount)…"
+            return
+        }
+
+        incomingClipboardBatches.removeValue(forKey: batchId)
+        let sorted = batch.receivedItems.sorted { $0.index < $1.index }
+        let pasteItems = sorted.map { (url: $0.url, mimeType: $0.mimeType, category: $0.category) }
+
+        let newChangeCount = UniversalClipboardPasteboardWriter.writeFiles(pasteItems)
+        lastReceivedChangeCount = newChangeCount
+        lastObservedChangeCount = newChangeCount
+        if let hash = batch.contentHash ?? transfer.offer.clipboardContentHash as String? {
+            clipboardSyncEngine.recordReceived(contentHash: hash)
+        } else {
+            clipboardSyncEngine.recordReceived(contentHash: transfer.offer.sha256)
+        }
+
+        let desc: String
+        if sorted.count == 1, let only = sorted.first {
+            switch only.category {
+            case .image: desc = "Image copied"
+            case .video: desc = "Video copied"
+            case .document:
+                desc = destination.pathExtension.lowercased() == "pdf" ? "PDF copied" : "Document copied"
+            case .text: desc = "Text copied"
+            case .other: desc = "File copied"
+            }
+        } else {
+            desc = "\(sorted.count) files copied"
+        }
+
+        setTransientClipboardStatus("Copied from Android")
+        UniversalClipboardPasteboardWriter.postCopiedFromAndroidNotification(
+            description: desc,
+            revealURL: sorted.first?.url,
+            notificationsEnabled: settings.clipboardNotificationsEnabled
+        )
+
+        let maxBytes = Int64(settings.clipboardMaxTempStorageMB) * 1024 * 1024
+        UniversalClipboardCacheManager.shared.enforceLimit(maxBytes: maxBytes, protectedBatchIDs: [batchId])
     }
 
     private func markTransferCancelled(_ transferID: String) {
@@ -3458,6 +3717,17 @@ final class PairingCoordinator: ObservableObject {
 
 private final class Session {
     let connection: NWConnection
+    var remoteHostString: String? {
+        if case let .hostPort(host, _) = connection.currentPath?.remoteEndpoint {
+            switch host {
+            case let .ipv4(addr): return "\(addr)"
+            case let .ipv6(addr): return "\(addr)"
+            case let .name(name, _): return name
+            @unknown default: return nil
+            }
+        }
+        return nil
+    }
     var peerName: String
     var remoteDeviceID = ""
     var remoteIdentityKey: String?
@@ -3587,6 +3857,8 @@ private final class OutgoingFileTransfer {
     let transferID = UUID().uuidString.lowercased()
     let displayName: String
     let offer: FileOfferPayload
+    let isClipboardOffer: Bool
+    private let isTemporaryStagedFile: Bool
     private let url: URL
     private let lock = NSLock()
     private var cancelled = false
@@ -3618,8 +3890,10 @@ private final class OutgoingFileTransfer {
         if isCancelled { throw PairingError.cancelled }
     }
 
-    init(url: URL, cancellation: FileCancellationToken) throws {
+    init(url: URL, cancellation: FileCancellationToken, clipboard: ClipboardOfferMetadata? = nil) throws {
         self.url = url
+        self.isClipboardOffer = (clipboard != nil)
+        self.isTemporaryStagedFile = clipboard?.isTemporaryStagedFile ?? false
         displayName = url.lastPathComponent
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
@@ -3633,13 +3907,30 @@ private final class OutgoingFileTransfer {
             guard !cancellation.isCancelled else { throw PairingError.cancelled }
             digest.update(data: data)
         }
+        let mimeType = values.contentType?.preferredMIMEType ?? UniversalClipboardMimeDetector.detectMimeType(for: url)
         offer = FileOfferPayload(
             transferId: transferID,
             name: displayName,
-            mimeType: values.contentType?.preferredMIMEType ?? "application/octet-stream",
+            mimeType: mimeType,
             size: size,
-            sha256: Data(digest.finalize()).base64EncodedString()
+            sha256: Data(digest.finalize()).base64EncodedString(),
+            purpose: clipboard != nil ? "clipboard" : nil,
+            clipboardBatchId: clipboard?.batchId,
+            clipboardIndex: clipboard?.index,
+            clipboardCount: clipboard?.count,
+            clipboardContentHash: clipboard?.contentHash,
+            clipboardCategory: clipboard?.category,
+            clipboardOrigin: clipboard?.origin
         )
+    }
+
+    func cleanupTemporaryStagingIfNeeded() {
+        guard isTemporaryStagedFile else { return }
+        let parent = url.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: url)
+        if (try? FileManager.default.contentsOfDirectory(atPath: parent.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: parent)
+        }
     }
 
     func send(
@@ -3741,6 +4032,8 @@ private final class MacTransferProgress {
 }
 
 private final class IncomingFileTransfer {
+    let offer: FileOfferPayload
+    var isClipboardOffer: Bool { offer.purpose == "clipboard" }
     let displayName: String
     let expectedSize: Int64
     private let expectedHash: String
@@ -3756,6 +4049,7 @@ private final class IncomingFileTransfer {
     private var smoothedBytesPerSecond = 0.0
 
     init(offer: FileOfferPayload, directoryAccess: ReceiveDirectoryAccess) throws {
+        self.offer = offer
         expectedSize = offer.size
         expectedHash = offer.sha256
         self.directoryAccess = directoryAccess

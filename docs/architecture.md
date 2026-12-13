@@ -188,6 +188,7 @@ Mac (Initiator/Receiver)                        Android (Receiver/Initiator)
 ## 9. Media-Control Architecture
 
 ### macOS Side
+
 - **Engine:** `MediaController.swift`.
 - **Query Pipeline:** Parallel asynchronous AppleScript commands executed via `osascript` targeting:
   - `com.apple.Music`: Track name, artist, player state, player position, track duration, sound volume, raw artwork data.
@@ -197,6 +198,7 @@ Mac (Initiator/Receiver)                        Android (Receiver/Initiator)
 - **Permission Guard:** Gated by `settings.global.media`. If disabled, `MediaController` resets state, halts periodic polling, drops outgoing broadcasts, and rejects incoming commands with `accepted: false`.
 
 ### Android Side
+
 - **Engine:** `RemoteMediaSessionManager.kt`.
 - **System Integration:**
   - Creates and manages an active `MediaSession`.
@@ -217,7 +219,7 @@ Mac (Initiator/Receiver)                        Android (Receiver/Initiator)
   - Verifies release signing certificate fingerprint against embedded pinning (`ad2eeabb...`).
   - Launches Android `PackageInstaller` session.
 - **macOS (`SYNQUpdateManager.swift`):**
-  - Offers 3 user settings: *Download & Install*, *Only Download* (to `~/Downloads`), and *Check & Inform*.
+  - Offers 3 user settings: _Download & Install_, _Only Download_ (to `~/Downloads`), and _Check & Inform_.
   - Validates payload SHA-256 hash before mounting the DMG volume and launching the installer.
 
 ---

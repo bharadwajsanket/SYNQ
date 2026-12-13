@@ -32,6 +32,7 @@ class ManifestPermissionsTest {
                 "android.permission.RECORD_AUDIO",
                 "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
                 "android.permission.WAKE_LOCK",
+                "android.permission.MANAGE_EXTERNAL_STORAGE",
             ),
             declared,
         )

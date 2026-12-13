@@ -66,9 +66,9 @@ class SYNQUpdateManager(private val context: Context) {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            pInfo.versionName ?: "4.5.4"
+            pInfo.versionName ?: "6.5.4"
         } catch (_: Exception) {
-            "4.5.4"
+            "6.5.4"
         }
     }
 
@@ -87,7 +87,7 @@ class SYNQUpdateManager(private val context: Context) {
                 pInfo.versionCode.toLong()
             }
         } catch (_: Exception) {
-            35L
+            56L
         }
     }
 

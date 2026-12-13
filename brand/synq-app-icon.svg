@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg-base" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#0E2547"/>
+      <stop offset="45%" stop-color="#081224"/>
+      <stop offset="100%" stop-color="#050B16"/>
+    </linearGradient>
+    <radialGradient id="glow-tl" cx="18%" cy="16%" r="55%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.48"/>
+      <stop offset="45%" stop-color="#0284C7" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#081224" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-br" cx="84%" cy="84%" r="52%">
+      <stop offset="0%" stop-color="#00D2FF" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#2563EB" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#050B16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile-rim" x1="10%" y1="10%" x2="90%" y2="90%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="68%" stop-color="#1E3A8A" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="mac-frame" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="28%" stop-color="#CBD5E1"/>
+      <stop offset="70%" stop-color="#60A5FA" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="mac-base" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="40%" stop-color="#93C5FD"/>
+      <stop offset="82%" stop-color="#2563EB" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="phone-frame" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="40%" stop-color="#BAE6FD"/>
+      <stop offset="78%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <linearGradient id="ribbon-grad" x1="0%" y1="40%" x2="100%" y2="60%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#22D3EE"/>
+      <stop offset="52%" stop-color="#00F0FF"/>
+      <stop offset="82%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="tile-clip">
+      <rect x="72" y="72" width="880" height="880" rx="196" ry="196"/>
+    </clipPath>
+    <filter id="ribbon-glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#tile-clip)">
+    <rect x="72" y="72" width="880" height="880" rx="196" ry="196" fill="url(#bg-base)"/>
+    <rect x="72" y="72" width="880" height="880" fill="url(#glow-tl)"/>
+    <rect x="72" y="72" width="880" height="880" fill="url(#glow-br)"/>
+
+    <!-- MacBook Lid -->
+    <rect x="266" y="318" width="400" height="290" rx="46" ry="46"
+          fill="#09152B" fill-opacity="0.72"
+          stroke="url(#mac-frame)" stroke-width="28"/>
+    <!-- MacBook Base Bar -->
+    <path d="M 212 606 H 612 V 646 H 256 C 228 646 212 628 212 606 Z"
+          fill="url(#mac-base)"/>
+
+    <!-- Phone Shadow -->
+    <rect x="576" y="392" width="212" height="318" rx="48" ry="48" fill="#030812" fill-opacity="0.78"/>
+    <!-- Phone Frame -->
+    <rect x="594" y="408" width="184" height="290" rx="42" ry="42"
+          fill="#071226" fill-opacity="0.92"
+          stroke="url(#phone-frame)" stroke-width="24"/>
+    <!-- Phone Speaker Pill -->
+    <rect x="664" y="438" width="44" height="11" rx="5.5" ry="5.5" fill="#93C5FD" fill-opacity="0.75"/>
+
+    <!-- S-Shaped Connecting Ribbon -->
+    <path d="M 378 552 C 428 470 492 478 552 528 C 606 572 664 590 718 558
+             C 668 622 598 606 540 558 C 484 510 434 504 378 552 Z"
+          fill="url(#ribbon-grad)" filter="url(#ribbon-glow)"/>
+  </g>
+
+  <!-- Tile Specular Rim -->
+  <rect x="73.5" y="73.5" width="877" height="877" rx="194.5" ry="194.5"
+        fill="none" stroke="url(#tile-rim)" stroke-width="3"/>
+</svg>

@@ -438,6 +438,8 @@ final class MirrorViewerWindowController: NSWindowController, NSWindowDelegate {
         toolbarState?.isAlwaysOnTop = isAlwaysOnTop
     }
 
+    private var audioOutputDeviceIDs: [String: AudioDeviceID] = [:]
+
     private func updateAvailableAudioOutputs() {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -447,6 +449,7 @@ final class MirrorViewerWindowController: NSWindowController, NSWindowDelegate {
         var dataSize: UInt32 = 0
         let status = AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &propertyAddress, 0, nil, &dataSize)
         guard status == noErr, dataSize > 0 else {
+            audioOutputDeviceIDs = [:]
             toolbarState?.availableAudioOutputs = ["System Default Output"]
             return
         }
@@ -456,6 +459,7 @@ final class MirrorViewerWindowController: NSWindowController, NSWindowDelegate {
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &propertyAddress, 0, nil, &dataSize, &deviceIDs)
 
         var names: [String] = ["System Default Output"]
+        var idMap: [String: AudioDeviceID] = [:]
         for deviceID in deviceIDs {
             var streamAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreams,
@@ -474,15 +478,49 @@ final class MirrorViewerWindowController: NSWindowController, NSWindowDelegate {
                 if AudioObjectGetPropertyData(deviceID, &nameAddress, 0, nil, &nameSize, &nameCF) == noErr, let name = nameCF as String? {
                     if !names.contains(name) {
                         names.append(name)
+                        idMap[name] = deviceID
                     }
                 }
             }
         }
+        audioOutputDeviceIDs = idMap
         toolbarState?.availableAudioOutputs = names
     }
 
     private func selectAudioOutput(_ name: String) {
         toolbarState?.selectedAudioOutput = name
+        if let engine = audioEngine {
+            applySelectedAudioOutput(to: engine)
+        }
+    }
+
+    private func applySelectedAudioOutput(to engine: AVAudioEngine) {
+        guard let audioUnit = engine.outputNode.audioUnit else { return }
+        let selectedName = toolbarState?.selectedAudioOutput ?? "System Default Output"
+        var deviceID: AudioDeviceID = 0
+        if selectedName != "System Default Output", let mappedID = audioOutputDeviceIDs[selectedName] {
+            deviceID = mappedID
+        } else {
+            var defaultAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &defaultAddress, 0, nil, &size, &deviceID)
+        }
+        guard deviceID != 0 else { return }
+        let err = AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &deviceID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if err != noErr {
+            NSLog("Failed to route SYNQ View audio output to %@ (OSStatus %d)", selectedName, err)
+        }
     }
 
     private func changeQuality(_ quality: MirrorQuality) {
@@ -510,6 +548,7 @@ final class MirrorViewerWindowController: NSWindowController, NSWindowDelegate {
         engine.attach(player)
 
         engine.connect(player, to: engine.mainMixerNode, format: format)
+        applySelectedAudioOutput(to: engine)
 
         do {
             try engine.start()

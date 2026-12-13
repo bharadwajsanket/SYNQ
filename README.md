@@ -7,11 +7,11 @@
 **Local Wi-Fi &bull; Zero Cloud &bull; Hardware-Backed Encryption &bull; Line-Speed Transfers**
 
 <p align="center">
-  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest/download/SYNQ-macOS.dmg"><img alt="Download macOS DMG" src="https://img.shields.io/badge/macOS-Download%20DMG-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest/download/SYNQ-6.5.4-macOS.zip"><img alt="Download macOS ZIP" src="https://img.shields.io/badge/macOS-Download%20ZIP-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
   &nbsp;
-  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest/download/SYNQ-Android.apk"><img alt="Download Android APK" src="https://img.shields.io/badge/Android-Download%20APK-202124?style=for-the-badge&logo=android&logoColor=3DDC84"></a>
+  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest/download/SYNQ-6.5.4-Android.apk"><img alt="Download Android APK" src="https://img.shields.io/badge/Android-Download%20APK-202124?style=for-the-badge&logo=android&logoColor=3DDC84"></a>
   &nbsp;
-  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest"><img alt="Release v5.5.4" src="https://img.shields.io/badge/Release-v5.5.4-3478F6?style=for-the-badge&logo=github&logoColor=white"></a>
+  <a href="https://github.com/bharadwajsanket/SYNQ/releases/latest"><img alt="Release v6.5.4" src="https://img.shields.io/badge/Release-v6.5.4-3478F6?style=for-the-badge&logo=github&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -70,9 +70,9 @@ Control your Mac's music playback without touching your keyboard.
 
 ---
 
-### 📋 Universal Clipboard & Smart Flow
-* **Two-Way Copy & Paste:** Copy a verification code on your phone, paste it in Safari on your Mac. Copy a URL on Mac, tap it on your phone.
-* **Smart Browser Links:** Shared URLs launch directly in your preferred browser on either device.
+### 📋 Universal Clipboard 2.0 & Smart Flow
+* **Two-Way Media & File Clipboard:** Automatically sync text, rich text, images, videos, PDFs, documents, and multi-file selections from Mac → Android, and trigger Android → Mac clipboard transfer via the Quick Settings tile or notification action.
+* **Smart Android Share Sheet:** Share files directly from any Android app with automatic single-device dispatch or a compact Liquid Glass device chooser.
 * **Password Manager Shield:** Passwords and sensitive tokens from 1Password, Bitwarden, and Apple Keychain are automatically masked and protected from clipboard sync.
 
 ---

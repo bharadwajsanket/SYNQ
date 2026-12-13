@@ -1,26 +1,26 @@
 {
-  "version": "5.5.4",
-  "versionCode": 55,
-  "releaseDate": "2026-11-10",
-  "releaseNotes": "SYNQ 5.5.4: Mac + Android Integration Update featuring interactive screen mirroring with hardware video decoding, two-way low-battery alerts with configurable thresholds, live call duration timer, and ecosystem reliability polish.",
+  "version": "6.5.4",
+  "versionCode": 56,
+  "releaseDate": "2026-12-13",
+  "releaseNotes": "SYNQ 6.5.4: Complete Product Redesign featuring the GPU-accelerated Liquid Glass Design System on Android, Smart Android Share Sheet (ShareTargetActivity), Universal Clipboard 2.0, classified Settings Hub with in-app OTA updater, and macOS SYNQ View audio output routing.",
   "platforms": {
     "android": {
-      "version": "5.5.4",
-      "versionCode": 55,
+      "version": "6.5.4",
+      "versionCode": 56,
       "packageName": "bharadwaj.synq.bridge",
       "minSdk": 26,
       "targetSdk": 36,
-      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v5.5.4/SYNQ-Android.apk",
-      "size": 1644764,
-      "sha256": "61d116e860f41eedfb8fd5153001ed6e20df17fb0b4b57e3e622c51c0e511ffd",
+      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v6.5.4/SYNQ-6.5.4-Android.apk",
+      "size": 1800544,
+      "sha256": "fb52f410e0a04a1eb521ef3bd00f81c9a4394cdfe0ab11c58a965ce9c3fbe66f",
       "certificateFingerprint": "ad2eeabb5612c89587df603ab55cc8d5870824adbb793602474913c2266a4484"
     },
     "macos": {
-      "version": "5.5.4",
-      "buildNumber": "55",
-      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v5.5.4/SYNQ-macOS.dmg",
-      "size": 2759216,
-      "sha256": "783e8516de3b154605c80a6b8bc21b835af0def375297a86f1f6d3f828ecf1d2"
+      "version": "6.5.4",
+      "buildNumber": "56",
+      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v6.5.4/SYNQ-6.5.4-macOS.zip",
+      "size": 4107261,
+      "sha256": "fb17893ae114aef6541d11090865942ac7788ba70265621d894373473160c94f"
     }
   }
 }

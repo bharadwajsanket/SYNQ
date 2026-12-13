@@ -22,23 +22,55 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.synq.android.ui.component.FloatingNavigationToolbar
+import dev.synq.android.ui.component.SynqNavTab
+import dev.synq.android.ui.theme.GlassLevel
+import dev.synq.android.ui.theme.LiquidGlassConfig
+import dev.synq.android.ui.theme.LocalAppBackdrop
+import dev.synq.android.ui.theme.LocalLiquidGlassConfig
+import dev.synq.android.ui.theme.SYNQLiquidGlass.lightweightSurface
+import dev.synq.android.ui.theme.SYNQLiquidGlass.liquidGlass
+import dev.synq.android.ui.theme.SYNQLiquidGlass.liquidGlassPress
+import dev.synq.android.ui.theme.backdrop.backdrops.layerBackdrop
+import dev.synq.android.ui.theme.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -77,9 +109,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -175,7 +204,7 @@ private enum class PermissionPrompt {
     Contacts,
 }
 
-private data class SharedContent(
+internal data class SharedContent(
     val text: String? = null,
     val files: List<Uri> = emptyList(),
 )
@@ -471,109 +500,98 @@ private fun SYNQApp(
     var permissionPrompt by remember { mutableStateOf<PermissionPrompt?>(null) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            when (currentDestination) {
-                                NavDestination.HOME -> "SYNQ"
-                                NavDestination.DEVICES -> "Devices"
-                                NavDestination.NOTIFICATIONS -> "Notifications"
-                                NavDestination.SETTINGS -> "Settings"
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            when (currentDestination) {
-                                NavDestination.HOME -> "Dashboard"
-                                NavDestination.DEVICES -> "Paired & nearby computers"
-                                NavDestination.NOTIFICATIONS -> "Notification forwarding"
-                                NavDestination.SETTINGS -> "Preferences & privacy"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    val isConnected = pairingState is PairingState.Connected
-                    IconButton(onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        showQrScanner = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.QrCodeScanner,
-                            contentDescription = "Scan QR Code",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isConnected) Color(0xFF2EAD69).copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.padding(end = 12.dp)
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                Modifier.size(8.dp).background(
-                                    if (isConnected) Color(0xFF2EAD69) else MaterialTheme.colorScheme.outline,
-                                    CircleShape
+    val baseBg = MaterialTheme.colorScheme.background
+    val appBackdrop = rememberLayerBackdrop {
+        drawRect(baseBg)
+        drawContent()
+    }
+    val navTabs = remember {
+        NavDestination.entries.map { SynqNavTab(id = it.name, label = it.label, iconRes = it.iconRes) }
+    }
+
+    CompositionLocalProvider(
+        LocalAppBackdrop provides appBackdrop,
+        LocalLiquidGlassConfig provides LiquidGlassConfig(),
+    ) {
+        Box(modifier = Modifier.fillMaxSize().background(baseBg)) {
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(appBackdrop),
+                containerColor = baseBg,
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    when (currentDestination) {
+                                        NavDestination.HOME -> "SYNQ"
+                                        NavDestination.DEVICES -> "Devices"
+                                        NavDestination.NOTIFICATIONS -> "Notifications"
+                                        NavDestination.SETTINGS -> "Settings"
+                                    },
+                                    fontWeight = FontWeight.Bold
                                 )
-                            )
-                            Text(
-                                if (isConnected) "Connected" else "Idle",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isConnected) Color(0xFF2EAD69) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 3.dp,
-            ) {
-                NavDestination.entries.forEach { dest ->
-                    val selected = currentDestination == dest
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            if (currentDestination != dest) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                currentDestination = dest
+                                Text(
+                                    when (currentDestination) {
+                                        NavDestination.HOME -> "Ecosystem"
+                                        NavDestination.DEVICES -> "Paired & nearby devices"
+                                        NavDestination.NOTIFICATIONS -> "Notification forwarding"
+                                        NavDestination.SETTINGS -> "Preferences & privacy"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         },
-                        icon = {
-                            Icon(
-                                painter = painterResource(dest.iconRes),
-                                contentDescription = dest.label,
-                                modifier = Modifier.size(24.dp)
-                            )
+                        actions = {
+                            val isConnected = pairingState is PairingState.Connected
+                            IconButton(onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showQrScanner = true
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Default.QrCodeScanner,
+                                    contentDescription = "Scan QR Code",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isConnected) Color(0xFF2EAD69).copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.padding(end = 12.dp)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        Modifier.size(8.dp).background(
+                                            if (isConnected) Color(0xFF2EAD69) else MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        )
+                                    )
+                                    Text(
+                                        if (isConnected) "Connected" else "Idle",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isConnected) Color(0xFF2EAD69) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         },
-                        label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
-                        alwaysShowLabel = true,
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     )
-                }
-            }
-        }
-    ) { padding ->
+                },
+            ) { padding ->
+                val contentPadding = PaddingValues(
+                    start = padding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+                    bottom = padding.calculateBottomPadding() + 92.dp,
+                )
+                val contentModifier = Modifier.padding(contentPadding)
         when (currentDestination) {
             NavDestination.HOME -> HomeScreen(
                 pairingState = pairingState,
@@ -610,7 +628,8 @@ private fun SYNQApp(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentDestination = NavDestination.DEVICES
                 },
-                modifier = Modifier.padding(padding),
+                onScanQR = { showQrScanner = true },
+                modifier = contentModifier,
             )
             NavDestination.DEVICES -> DevicesScreen(
                 peers = peers,
@@ -642,7 +661,7 @@ private fun SYNQApp(
                 onForget = pairing::forget,
                 onDisconnect = pairing::cancel,
                 onScanQR = { showQrScanner = true },
-                modifier = Modifier.padding(padding),
+                modifier = contentModifier,
             )
             NavDestination.NOTIFICATIONS -> NotificationsScreen(
                 state = settingsState,
@@ -662,26 +681,20 @@ private fun SYNQApp(
                 onQuietModeToggled = { enabled ->
                     settings.setQuietModeEnabled(enabled)
                 },
-                modifier = Modifier.padding(padding),
+                modifier = contentModifier,
             )
-            NavDestination.SETTINGS -> SettingsScreen(
+            NavDestination.SETTINGS -> SettingsHubScreen(
                 state = settingsState,
-                contactsPermissionGranted = contactsPermissionGranted,
+                pairing = pairing,
+                settings = settings,
+                peers = peers,
                 trustedDevices = trustedDevices,
-                connectedDeviceId = (pairingState as? PairingState.Connected)?.deviceId,
+                contactsPermissionGranted = contactsPermissionGranted,
                 remoteFeatures = remoteFeatures,
                 updateManager = updateManager,
                 updateStatus = updateStatus,
                 onDeviceNameChanged = onDeviceNameChanged,
-                onThemeModeChanged = settings::setThemeMode,
-                onOtpAssistanceChanged = settings::setOtpAssistanceEnabled,
-                onQuietModeChanged = { enabled ->
-                    settings.setQuietModeEnabled(enabled)
-                },
-                onFileBrowsingChanged = settings::setFileBrowsingEnabled,
-                onCustomBrowsingPathChanged = settings::setCustomBrowsingPath,
-                onBatteryWarningThresholdChanged = settings::setBatteryWarningThreshold,
-                onBatteryCriticalThresholdChanged = settings::setBatteryCriticalThreshold,
+                onNavigateToNotificationApps = { currentDestination = NavDestination.NOTIFICATIONS },
                 onNavigateToDevices = { currentDestination = NavDestination.DEVICES },
                 onGlobalFeatureChanged = { feature, enabled ->
                     settings.setGlobal(feature, enabled)
@@ -724,8 +737,61 @@ private fun SYNQApp(
                 },
                 onPickContact = onPickContact,
                 onTurnOff = onTurnOff,
-                modifier = Modifier.padding(padding),
+                modifier = contentModifier,
             )
+        }
+    }
+
+            val activeTransfer = fileTransfers.values.firstOrNull { it.active }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (activeTransfer != null) {
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
+                            .widthIn(max = 420.dp)
+                            .fillMaxWidth()
+                            .liquidGlass(shape = RoundedCornerShape(22.dp), level = GlassLevel.Secondary)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeTransfer.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${activeTransfer.progressPercent ?: 0}% · ${activeTransfer.status}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        TextButton(onClick = { pairing.cancelFileTransfer(activeTransfer.id) }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+
+                FloatingNavigationToolbar(
+                    tabs = navTabs,
+                    selectedId = currentDestination.name,
+                    onSelectTab = { tab ->
+                        val target = NavDestination.valueOf(tab.id)
+                        if (currentDestination != target) {
+                            currentDestination = target
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -947,6 +1013,7 @@ private fun HomeScreen(
     onOpenAppNotifications: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onNavigateToDevices: () -> Unit,
+    onScanQR: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1001,8 +1068,8 @@ private fun HomeScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 1. Webpage Continuation Banner
         if (receivedLink != null) {
@@ -1033,185 +1100,101 @@ private fun HomeScreen(
             }
         }
 
-        // 2. Primary Connection Card
+        // 2. Ecosystem Device Presence Hero
         item {
-            when (val connected = pairingState as? PairingState.Connected) {
-                null -> {
-                    Card(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                if (trustedDevices.isEmpty()) "Connect your devices" else "Ready to connect",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                if (trustedDevices.isEmpty())
-                                    "Pair with your Mac or another Android phone over local Wi-Fi to share files."
-                                else
-                                    "Keep your devices on the same network to connect automatically.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(onClick = onNavigateToDevices) {
-                                Text(if (trustedDevices.isEmpty()) "Pair a device" else "View paired devices")
+            when (pairingState) {
+                is PairingState.Connected -> {
+                    val connected = pairingState
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightweightSurface(shape = RoundedCornerShape(24.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (isAndroidPeer) R.drawable.ic_device_phone else R.drawable.ic_nav_devices),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    connected.peerName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFF2EAD69).copy(alpha = 0.14f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Box(Modifier.size(6.dp).background(Color(0xFF2EAD69), CircleShape))
+                                            Text(
+                                                "Local Wi-Fi",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF2EAD69),
+                                            )
+                                        }
+                                    }
+                                    if (remoteBattery != null) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                                        ) {
+                                            Text(
+                                                "${remoteBattery.level}%${if (remoteBattery.isCharging) " ⚡" else ""}",
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                else -> {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(
-                                    Modifier.size(44.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(if (isAndroidPeer) R.drawable.ic_device_phone else R.drawable.ic_nav_devices),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(connected.peerName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                    Text("Connected · local network", style = MaterialTheme.typography.bodySmall, color = Color(0xFF2EAD69))
-                                }
-                                if (remoteBattery != null) {
-                                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                                        Text(
-                                            "${remoteBattery.level}%${if (remoteBattery.isCharging) " ⚡" else ""}",
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-                            }
 
-                            if (phoneRinging || macRinging) {
-                                Button(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        pairing.stopFinding()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Stop Ringing")
-                                }
-                            } else {
-                                val findAvailable = enabledFeatures[SYNQFeature.FIND_DEVICE] != false
-                                val pingAvailable = enabledFeatures[SYNQFeature.PING] != false
-                                if (findAvailable && pingAvailable) {
-                                    var showFindMenu by remember { mutableStateOf(false) }
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
-                                            onClick = { showFindMenu = true },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Notifications,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Find Mac", fontWeight = FontWeight.Medium)
-                                            Spacer(Modifier.weight(1f))
-                                            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                                        }
-                                        DropdownMenu(
-                                            expanded = showFindMenu,
-                                            onDismissRequest = { showFindMenu = false },
-                                            shape = RoundedCornerShape(16.dp),
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
-                                        ) {
-                                            DropdownMenuItem(
-                                                leadingIcon = {
-                                                    Icon(
-                                                        Icons.Default.Notifications,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                },
-                                                text = {
-                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                        Text("Ring Mac", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                                                        Text(
-                                                            "Continuous alarm on Mac",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    showFindMenu = false
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    pairing.findMac()
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                                            )
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                            )
-                                            DropdownMenuItem(
-                                                leadingIcon = {
-                                                    Icon(
-                                                        Icons.Default.PlayArrow,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                },
-                                                text = {
-                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                        Text("Ping Mac", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                                                        Text(
-                                                            "Quick audio alert",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    showFindMenu = false
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    pairing.sendPing()
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                                            )
-                                        }
-                                    }
-                                } else if (findAvailable) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            pairing.findMac()
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Ring Mac")
-                                    }
-                                } else if (pingAvailable) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            pairing.sendPing()
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Ping Mac")
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Button(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val filesEnabled = enabledFeatures[SYNQFeature.FILES] != false
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
+                                enabled = filesEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Send Files", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            if (!isAndroidPeer) {
+                                OutlinedButton(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         MirrorConsentActivity.start(
@@ -1220,33 +1203,130 @@ private fun HomeScreen(
                                             1080,
                                             2400,
                                             60,
-                                            4_000_000
+                                            4_000_000,
                                         )
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Mirror Screen to Mac")
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("SYNQ View", maxLines = 1)
                                 }
-                                if (SYNQAccessibilityService.instance == null) {
-                                    Spacer(Modifier.height(6.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(intent)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Enable Remote Touch & Gestures", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        if (!isAndroidPeer && SYNQAccessibilityService.instance == null) {
+                            OutlinedButton(
+                                onClick = {
+                                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
-                                }
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enable Remote Touch for SYNQ View", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        if (phoneRinging || macRinging) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    pairing.stopFinding()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Stop Ringing")
+                            }
+                        }
+                    }
+                }
+                is PairingState.Connecting -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightweightSurface(shape = RoundedCornerShape(24.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.2.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Connecting to ${pairingState.peerName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Verifying encrypted session…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = pairing::cancel) { Text("Cancel") }
+                        }
+                    }
+                }
+                is PairingState.Failed -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightweightSurface(shape = RoundedCornerShape(24.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Connection interrupted", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                        Text(pairingState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = onNavigateToDevices, shape = RoundedCornerShape(14.dp)) { Text("Devices") }
+                            OutlinedButton(onClick = onScanQR, shape = RoundedCornerShape(14.dp)) { Text("Scan QR") }
+                        }
+                    }
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightweightSurface(shape = RoundedCornerShape(24.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                if (trustedDevices.isEmpty()) "Pair your Mac or phone" else "Ready to connect",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                if (trustedDevices.isEmpty())
+                                    "Scan your Mac’s QR code or pick a nearby device on the same Wi-Fi network."
+                                else
+                                    "Waiting for ${trustedDevices.first().name} on local Wi-Fi.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onScanQR,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Scan QR", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onNavigateToDevices,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(if (trustedDevices.isEmpty()) "Browse Nearby" else "Devices (${trustedDevices.size})", maxLines = 1)
                             }
                         }
                     }
@@ -1254,55 +1334,87 @@ private fun HomeScreen(
             }
         }
 
-        // 3. Quick Action Grid
-        item { SectionTitle("Quick actions") }
-        item {
-            val isConnected = pairingState is PairingState.Connected
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                if (!isAndroidPeer) {
-                    DashboardActionTile(
-                        title = "Send Clipboard",
-                        subtitle = clipboardStatus ?: "Copy to Mac",
-                        enabled = isConnected && enabledFeatures[SYNQFeature.CLIPBOARD] != false,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            pairing.sendClipboard()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                val hasAndroidRecipients = nearbyAndroidPeers.isNotEmpty()
-                DashboardActionTile(
-                    title = "Send Files",
-                    subtitle = if (pairingState is PairingState.Connected) "Send to ${pairingState.peerName}"
-                    else if (hasAndroidRecipients) "Send to nearby phone"
-                    else "Pick files",
-                    enabled = (isConnected && enabledFeatures[SYNQFeature.FILES] != false) || hasAndroidRecipients,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (isConnected && enabledFeatures[SYNQFeature.FILES] != false) {
-                            filePicker.launch(arrayOf("*/*"))
-                        } else if (nearbyAndroidPeers.size == 1) {
-                            pendingAndroidRecipient = nearbyAndroidPeers.first()
-                            androidSharePicker.launch(arrayOf("*/*"))
-                        } else {
-                            onNavigateToDevices()
+        // 3. Ecosystem Actions (when connected)
+        if (pairingState is PairingState.Connected) {
+            item { SectionTitle("Ecosystem actions") }
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                ) {
+                    if (!isAndroidPeer) {
+                        DashboardActionTile(
+                            title = "Universal Clipboard",
+                            subtitle = clipboardStatus ?: "Send copied item to Mac",
+                            enabled = enabledFeatures[SYNQFeature.CLIPBOARD] != false,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                pairing.sendClipboard()
+                            },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                    val findAvailable = enabledFeatures[SYNQFeature.FIND_DEVICE] != false
+                    val pingAvailable = enabledFeatures[SYNQFeature.PING] != false
+                    if (!isAndroidPeer && (findAvailable || pingAvailable)) {
+                        var showFindMenu by remember { mutableStateOf(false) }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            DashboardActionTile(
+                                title = "Locate Mac",
+                                subtitle = pingStatus ?: if (findAvailable && pingAvailable) "Ring or ping" else if (findAvailable) "Ring alarm" else "Quick alert",
+                                enabled = true,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (findAvailable && pingAvailable) {
+                                        showFindMenu = true
+                                    } else if (findAvailable) {
+                                        pairing.findMac()
+                                    } else {
+                                        pairing.sendPing()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            DropdownMenu(
+                                expanded = showFindMenu,
+                                onDismissRequest = { showFindMenu = false },
+                                shape = RoundedCornerShape(16.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Ring Mac (Alarm)", fontWeight = FontWeight.Medium) },
+                                    onClick = {
+                                        showFindMenu = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        pairing.findMac()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Ping Mac (Quick Alert)", fontWeight = FontWeight.Medium) },
+                                    onClick = {
+                                        showFindMenu = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        pairing.sendPing()
+                                    },
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+                    }
+                }
             }
         }
 
         if (quickActionStatus != null) {
             item {
-                Text(quickActionStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-            }
-        }
-
-        if (pingStatus != null) {
-            item {
-                Text(pingStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .lightweightSurface(shape = RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(quickActionStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
 
@@ -1345,42 +1457,39 @@ private fun HomeScreen(
             is NowPlayingDisplay.Empty -> {
                 item { SectionTitle("Now playing") }
                 item {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightweightSurface(shape = RoundedCornerShape(20.dp))
+                            .padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        Box(
+                            modifier = Modifier.size(54.dp).background(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                RoundedCornerShape(14.dp),
+                            ),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier.size(54.dp).background(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                    RoundedCornerShape(12.dp)
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    nowPlaying.title,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    nowPlaying.detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                nowPlaying.title,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                nowPlaying.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -1469,15 +1578,32 @@ private fun DashboardActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = modifier.clickable(enabled = enabled, onClick = onClick)
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .liquidGlassPress(interaction, enabled = enabled)
+            .lightweightSurface(shape = RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
+        Text(
+            title,
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f),
+        )
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.55f),
+            maxLines = 1,
+        )
     }
 }
 
@@ -1542,8 +1668,8 @@ private fun DevicesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
             Row(
@@ -1833,8 +1959,8 @@ private fun NotificationsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (!notificationAccessEnabled) {
             item {
@@ -2005,1009 +2131,9 @@ private fun maskPhoneNumber(number: String): String {
     return sb.toString()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AppearanceBottomSheet(
-    currentThemeMode: String,
-    onThemeModeSelected: (String) -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                "Appearance",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "Choose how SYNQ appears on your device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            val options = listOf(
-                Triple("system", "System default", "Follow your Android system dark or light theme"),
-                Triple("light", "Light", "Clean warm ivory aesthetic"),
-                Triple("dark", "Dark", "Deep charcoal washi aesthetic"),
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                options.forEachIndexed { index, (mode, label, desc) ->
-                    val isSelected = currentThemeMode == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onThemeModeSelected(mode) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                desc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = { onThemeModeSelected(mode) }
-                        )
-                    }
-                    if (index < options.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
-private fun SettingsScreen(
-    state: SYNQSettingsState,
-    contactsPermissionGranted: Boolean,
-    trustedDevices: List<TrustedDevice>,
-    connectedDeviceId: String?,
-    remoteFeatures: Map<SYNQFeature, Boolean>,
-    updateManager: SYNQUpdateManager,
-    updateStatus: UpdateStatus,
-    onDeviceNameChanged: (String) -> Unit,
-    onThemeModeChanged: (String) -> Unit,
-    onOtpAssistanceChanged: (Boolean) -> Unit,
-    onGlobalFeatureChanged: (SYNQFeature, Boolean) -> Unit,
-    onDirectCallsChanged: (Boolean) -> Unit,
-    onContactsSyncChanged: (Boolean) -> Unit,
-    onAddFavouriteContact: (String, String) -> Boolean,
-    onRemoveFavouriteContact: (String) -> Unit,
-    onPickContact: () -> Unit,
-    onTurnOff: () -> Unit,
-    onQuietModeChanged: (Boolean) -> Unit = {},
-    onFileBrowsingChanged: (Boolean) -> Unit = {},
-    onCustomBrowsingPathChanged: (String?) -> Unit = {},
-    onBatteryWarningThresholdChanged: (Int) -> Unit = {},
-    onBatteryCriticalThresholdChanged: (Int) -> Unit = {},
-    onNavigateToDevices: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
-            val resolved = resolveTreeUriToPath(uri)
-            if (resolved != null) {
-                onCustomBrowsingPathChanged(resolved)
-            }
-        }
-    }
-    var editedName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
-    var showAppearanceSheet by remember { mutableStateOf(false) }
-    var showAddFavouriteDialog by remember { mutableStateOf(false) }
-    var newFavouriteName by remember { mutableStateOf("") }
-    var newFavouriteNumber by remember { mutableStateOf("") }
-    var showPermissionsPage by rememberSaveable { mutableStateOf(false) }
-
-    if (showAppearanceSheet) {
-        AppearanceBottomSheet(
-            currentThemeMode = state.themeMode,
-            onThemeModeSelected = { mode ->
-                onThemeModeChanged(mode)
-                showAppearanceSheet = false
-            },
-            onDismissRequest = { showAppearanceSheet = false },
-        )
-    }
-
-    if (showPermissionsPage) {
-        PermissionsScreen(
-            onBack = { showPermissionsPage = false },
-            modifier = modifier
-        )
-        return
-    }
-
-    if (showAddFavouriteDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showAddFavouriteDialog = false
-                newFavouriteName = ""
-                newFavouriteNumber = ""
-            },
-            title = { Text("Add favourite contact") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = newFavouriteName,
-                        onValueChange = { newFavouriteName = it },
-                        label = { Text("Name") },
-                        placeholder = { Text("e.g. Mom") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = newFavouriteNumber,
-                        onValueChange = { newFavouriteNumber = it },
-                        label = { Text("Phone Number") },
-                        placeholder = { Text("e.g. +1 555 123 4567") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (state.favouriteContacts.size >= MAX_FAVOURITE_CONTACTS) {
-                        Text(
-                            "You already have $MAX_FAVOURITE_CONTACTS favourites. Remove one before adding another.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val name = newFavouriteName.trim()
-                        val number = newFavouriteNumber.trim()
-                        if (name.isNotEmpty() && number.isNotEmpty()) {
-                            if (onAddFavouriteContact(name, number)) {
-                                showAddFavouriteDialog = false
-                                newFavouriteName = ""
-                                newFavouriteNumber = ""
-                            }
-                        }
-                    },
-                    enabled = newFavouriteName.isNotBlank() && newFavouriteNumber.isNotBlank() &&
-                        state.favouriteContacts.size < MAX_FAVOURITE_CONTACTS,
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showAddFavouriteDialog = false
-                        newFavouriteName = ""
-                        newFavouriteNumber = ""
-                    }
-                ) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Section 1: Sync
-        item { SectionTitle("Sync") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingToggleRow(
-                        title = "Clipboard sync",
-                        subtitle = "Keep copied text synchronized between devices",
-                        checked = state.globalFeatures[SYNQFeature.CLIPBOARD] != false,
-                        onCheckedChange = { onGlobalFeatureChanged(SYNQFeature.CLIPBOARD, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "File transfer",
-                        subtitle = "Send and receive files directly with your Mac",
-                        checked = state.globalFeatures[SYNQFeature.FILES] != false,
-                        onCheckedChange = { onGlobalFeatureChanged(SYNQFeature.FILES, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "Web link handoff",
-                        subtitle = "Share open links between your phone and Mac",
-                        checked = state.globalFeatures[SYNQFeature.LINKS] != false,
-                        onCheckedChange = { onGlobalFeatureChanged(SYNQFeature.LINKS, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "Mac media controls",
-                        subtitle = "See now playing and control playback from phone",
-                        checked = state.globalFeatures[SYNQFeature.MEDIA] != false,
-                        onCheckedChange = { onGlobalFeatureChanged(SYNQFeature.MEDIA, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "OTP Assistance",
-                        subtitle = "Forward incoming 2FA verification codes to your Mac",
-                        checked = state.otpAssistanceEnabled,
-                        onCheckedChange = onOtpAssistanceChanged,
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "Notification forwarding",
-                        subtitle = "Forward incoming phone notifications securely to your Mac",
-                        checked = state.globalFeatures[SYNQFeature.NOTIFICATIONS] != false,
-                        onCheckedChange = { onGlobalFeatureChanged(SYNQFeature.NOTIFICATIONS, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "Quiet Mode",
-                        subtitle = "Silence forwarded SYNQ notifications on this device",
-                        checked = state.quietModeEnabled,
-                        onCheckedChange = onQuietModeChanged,
-                    )
-                }
-            }
-        }
-
-        // Section 2: Calls & Contacts
-        item { SectionTitle("Calls & Contacts") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingToggleRow(
-                        title = "Direct phone calls",
-                        subtitle = "Control and answer phone calls from your Mac",
-                        checked = state.directCallsEnabled,
-                        onCheckedChange = onDirectCallsChanged,
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingToggleRow(
-                        title = "Contacts sync",
-                        subtitle = "Sync contacts with your Mac for quick dialing",
-                        checked = state.contactsSyncEnabled,
-                        onCheckedChange = onContactsSyncChanged,
-                    )
-                }
-            }
-        }
-        item {
-            ContactsSyncStatusCard(
-                state = state,
-                permissionGranted = contactsPermissionGranted,
-                isConnected = connectedDeviceId != null,
-                onEnableSync = { onContactsSyncChanged(true) },
-            )
-        }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Favourite contacts (${state.favouriteContacts.size}/$MAX_FAVOURITE_CONTACTS)", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Quick-dial contacts synced with your Mac",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = onPickContact,
-                                enabled = state.favouriteContacts.size < MAX_FAVOURITE_CONTACTS,
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Pick")
-                            }
-                            Button(
-                                onClick = { showAddFavouriteDialog = true },
-                                enabled = state.favouriteContacts.size < MAX_FAVOURITE_CONTACTS,
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Manual")
-                            }
-                        }
-                    }
-                    if (state.favouriteContacts.size >= MAX_FAVOURITE_CONTACTS) {
-                        Text(
-                            "You can keep up to $MAX_FAVOURITE_CONTACTS favourites. Remove one to add another.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (state.favouriteContacts.isEmpty()) {
-                        Text(
-                            "No favourite contacts added yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        state.favouriteContacts.forEach { contact ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(contact.name, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        maskPhoneNumber(contact.number),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { onRemoveFavouriteContact(contact.id) },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                ) {
-                                    Text("Remove")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section 3: Privacy
-        item { SectionTitle("Privacy") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Remote file browsing", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Allow paired Mac to browse and download files from authorized storage.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = state.fileBrowsingEnabled,
-                            onCheckedChange = onFileBrowsingChanged,
-                        )
-                    }
-
-                    if (state.fileBrowsingEnabled) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Authorized directory", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    state.customBrowsingPath ?: "Default: Downloads folder (${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { folderPicker.launch(null) },
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Choose folder…")
-                            }
-                            if (state.customBrowsingPath != null) {
-                                OutlinedButton(
-                                    onClick = { onCustomBrowsingPathChanged(null) },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Text("Reset to Downloads")
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            "Browsing is disabled. Remote list and download requests from Mac are rejected.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Section: Battery Alerts
-        item { SectionTitle("Battery Alerts") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Low battery warning", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                            Text("${state.batteryWarningThreshold}%", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Text(
-                            "Mac and phone notify each other when battery drops to this level.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = state.batteryWarningThreshold.toFloat(),
-                            onValueChange = { onBatteryWarningThresholdChanged(it.toInt()) },
-                            valueRange = 5f..50f,
-                            steps = 8
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Critical battery warning", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                            Text("${state.batteryCriticalThreshold}%", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
-                        }
-                        Text(
-                            "High-priority alert sent across devices when battery is critically low.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = state.batteryCriticalThreshold.toFloat(),
-                            onValueChange = { onBatteryCriticalThresholdChanged(it.toInt()) },
-                            valueRange = 1f..25f,
-                            steps = 23
-                        )
-                    }
-                }
-            }
-        }
-
-        // Section 4: General
-        item { SectionTitle("General") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Device name", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = editedName,
-                        onValueChange = { editedName = it.take(64) },
-                        label = { Text("Phone display name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    if (editedName.trim().isNotEmpty() && editedName.trim() != state.deviceName) {
-                        Button(
-                            onClick = { onDeviceNameChanged(editedName) },
-                            shape = RoundedCornerShape(12.dp)
-                        ) { Text("Save name") }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showAppearanceSheet = true },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Appearance", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                when (state.themeMode) {
-                                    "light" -> "Light"
-                                    "dark" -> "Dark"
-                                    else -> "System default"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { showAppearanceSheet = true },
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Change")
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                if (trustedDevices.isEmpty()) "No paired computers" else "${trustedDevices.size} paired computer${if (trustedDevices.size > 1) "s" else ""}",
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                "Manage pairings, connect, or forget computers in the Devices tab.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Button(onClick = onNavigateToDevices, shape = RoundedCornerShape(12.dp)) {
-                            Text("View")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section 5: About
-        item { SectionTitle("About") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "SYNQ",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                "v${updateManager.currentVersionName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        "SYNQ communicates locally and directly with your Mac. No accounts, external servers, analytics, or third-party relays are used.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    // OTA Updates Section
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Software updates",
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.titleSmall
-                        )
-
-                        when (val s = updateStatus) {
-                            is UpdateStatus.Idle -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        "SYNQ ${updateManager.currentVersionName} is installed",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Button(
-                                        onClick = { updateManager.checkForUpdates() },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Check for updates")
-                                    }
-                                }
-                            }
-                            is UpdateStatus.Checking -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                    Text("Checking for updates…", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            is UpdateStatus.UpToDate -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        "SYNQ is up to date (v${s.version})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF2EAD69)
-                                    )
-                                    OutlinedButton(
-                                        onClick = { updateManager.checkForUpdates() },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Check again")
-                                    }
-                                }
-                            }
-                            is UpdateStatus.UpdateAvailable -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "New version available: v${s.manifest.version}",
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (s.manifest.releaseNotes.isNotEmpty()) {
-                                        Text(
-                                            s.manifest.releaseNotes,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Button(
-                                        onClick = { updateManager.downloadUpdate(s.manifest) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Download update (${s.manifest.size / 1024 / 1024} MB)")
-                                    }
-                                }
-                            }
-                            is UpdateStatus.Downloading -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Downloading update…", style = MaterialTheme.typography.bodySmall)
-                                        Text("${s.progressPercent}%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                    }
-                                    LinearProgressIndicator(
-                                        progress = { s.progressPercent / 100f },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedButton(
-                                        onClick = { updateManager.cancelDownload() },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Cancel")
-                                    }
-                                }
-                            }
-                            is UpdateStatus.ReadyToInstall -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "Update v${s.manifest.version} ready to install",
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF2EAD69)
-                                    )
-                                    Button(
-                                        onClick = { updateManager.installUpdate(s.apkFile) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Install update")
-                                    }
-                                }
-                            }
-                            is UpdateStatus.Error -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        s.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    Button(
-                                        onClick = { updateManager.checkForUpdates() },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Retry")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    OutlinedButton(
-                        onClick = { showPermissionsPage = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Permissions & Privacy Overview")
-                    }
-
-                    OutlinedButton(
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        onClick = onTurnOff,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Turn off SYNQ")
-                    }
-                }
-            }
-        }
-
-        item {
-            val uriHandler = LocalUriHandler.current
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 18.dp, bottom = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Made with ♥ by Sanket",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            uriHandler.openUri("https://github.com/bharadwajsanket")
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        item { Spacer(Modifier.height(16.dp)) }
-    }
-}
-
-@Composable
-private fun PermissionsScreen(
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val permissions = remember {
-        listOf(
-            SynqPermissionInfo(
-                name = "Local Network & Multicast",
-                technical = "INTERNET, CHANGE_WIFI_MULTICAST_STATE",
-                isRequired = true,
-                feature = "Device Discovery & Secure Link",
-                description = "Discovers your Mac on the local Wi-Fi using Bonjour/mDNS and establishes direct TLS-encrypted peer-to-peer communication. SYNQ never contacts external cloud servers or relays."
-            ),
-            SynqPermissionInfo(
-                name = "Notifications",
-                technical = "POST_NOTIFICATIONS",
-                isRequired = true,
-                feature = "Foreground Service & Alerts",
-                description = "Required on Android 13+ to maintain the background connection service, show active transfer status, and play the Find Device alert."
-            ),
-            SynqPermissionInfo(
-                name = "Notification Listener",
-                technical = "BIND_NOTIFICATION_LISTENER_SERVICE",
-                isRequired = false,
-                feature = "Notification Forwarding & OTP",
-                description = "Mirrors selected phone notifications to your Mac and detects temporary one-time verification codes for easy copying. Handled entirely on your local devices."
-            ),
-            SynqPermissionInfo(
-                name = "Phone Calls",
-                technical = "CALL_PHONE, READ_PHONE_STATE, ANSWER_PHONE_CALLS",
-                isRequired = false,
-                feature = "Call from Mac",
-                description = "Places phone calls dialed from your Mac, manages call audio, and provides call-in-progress controls from your Mac's menu bar."
-            ),
-            SynqPermissionInfo(
-                name = "Contacts",
-                technical = "READ_CONTACTS",
-                isRequired = false,
-                feature = "Contact Sync & Quick Dial",
-                description = "Synchronizes your favourite phone contacts with your Mac so you can dial friends and family with a single tap. Contacts remain private to your paired devices."
-            ),
-            SynqPermissionInfo(
-                name = "SMS Messaging",
-                technical = "SEND_SMS",
-                isRequired = false,
-                feature = "Quick SMS from Mac",
-                description = "Enables composing and sending SMS messages from your Mac through your phone's cellular connection without third-party services."
-            ),
-            SynqPermissionInfo(
-                name = "Storage & Documents",
-                technical = "Storage Access Framework",
-                isRequired = false,
-                feature = "File Transfer & Browsing",
-                description = "Allows browsing designated phone folders from your Mac and saving files transferred wirelessly between your devices."
-            ),
-            SynqPermissionInfo(
-                name = "Remote Touch & Gestures",
-                technical = "SYNQ Accessibility Service",
-                isRequired = false,
-                feature = "Interactive Remote Control",
-                description = "Enables interactive remote control, clicks, swiping, and navigation buttons (Back, Home, Recents) from your Mac during screen mirroring. All gestures are executed entirely on-device."
-            )
-        )
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Settings")
-                }
-                Spacer(Modifier.width(4.dp))
-                Column {
-                    Text(
-                        "Permissions",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "How SYNQ respects and protects your privacy",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Privacy & Security Commitment", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "SYNQ operates strictly peer-to-peer over your local encrypted network. There are no user accounts, no cloud servers, and zero data collection. Optional permissions are only used when you enable the corresponding feature.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        items(permissions) { info ->
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            info.name,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (info.isRequired) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = if (info.isRequired) "Required" else "Optional",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (info.isRequired) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "Feature: ${info.feature}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Text(
-                        text = info.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Text(
-                        text = info.technical,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-            }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", context.packageName, null)
-                    }
-                    context.startActivity(intent)
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("Manage System Permissions")
-            }
-        }
-
-        item { Spacer(Modifier.height(80.dp)) }
-    }
-}
-
-private data class SynqPermissionInfo(
-    val name: String,
-    val technical: String,
-    val isRequired: Boolean,
-    val feature: String,
-    val description: String,
-)
-
-@Composable
-private fun SettingToggleRow(
+internal fun SettingToggleRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
@@ -3215,12 +2341,13 @@ private fun NowPlayingCard(
     onSeek: (Long) -> Unit,
     onVolume: (Int) -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .lightweightSurface(shape = RoundedCornerShape(22.dp))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (sources.isNotEmpty()) {
                 var expanded by remember { mutableStateOf(false) }
                 Row(
@@ -3465,7 +2592,6 @@ private fun NowPlayingCard(
             }
         }
     }
-}
 
 @Composable
 private fun AndroidMusicCard(
@@ -3628,48 +2754,53 @@ private fun TransferCard(
     retry: () -> Unit,
     onClear: () -> Unit = {},
 ) {
-    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(transfer.name, fontWeight = FontWeight.Medium, maxLines = 1)
-                    Text(
-                        compactTransferStatus(transfer),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                }
-                when {
-                    transfer.active -> TextButton(onClick = cancel) { Text("Cancel") }
-                    transfer.retryable -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = retry) { Text("Retry") }
-                            IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
-                                Text("✕", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    else -> {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .lightweightSurface(shape = RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(transfer.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    compactTransferStatus(transfer),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when {
+                transfer.active -> TextButton(onClick = cancel) { Text("Cancel") }
+                transfer.retryable -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = retry) { Text("Retry") }
                         IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
                             Text("✕", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-            }
-            val percent = transfer.progressPercent
-            if (percent != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { percent / 100f },
-                        modifier = Modifier.weight(1f).height(6.dp),
-                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    )
-                    Text("$percent%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                else -> {
+                    IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                        Text("✕", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-            } else if (transfer.active) {
-                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
             }
+        }
+        val percent = transfer.progressPercent
+        if (percent != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { percent / 100f },
+                    modifier = Modifier.weight(1f).height(6.dp),
+                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                )
+                Text("$percent%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        } else if (transfer.active) {
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
         }
     }
 }
@@ -3681,38 +2812,45 @@ private fun compactTransferStatus(transfer: FileTransferState): String = transfe
 
 @Composable
 private fun ServiceCard(enabled: Boolean, title: String, detail: String, action: String, onClick: () -> Unit) {
-    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(10.dp).background(if (enabled) Color(0xFF2EAD69) else MaterialTheme.colorScheme.outline, CircleShape))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Medium)
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = onClick) { Text(action) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .lightweightSurface(shape = RoundedCornerShape(20.dp))
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(10.dp).background(if (enabled) Color(0xFF2EAD69) else MaterialTheme.colorScheme.outline, CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        TextButton(onClick = onClick) { Text(action) }
     }
 }
 
 @Composable
 private fun SectionTitle(value: String) = Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
-private fun resolveTreeUriToPath(uri: Uri): String? {
+internal fun resolveTreeUriToPath(uri: Uri): String? {
     return try {
         val docId = DocumentsContract.getTreeDocumentId(uri)
-        if (docId.startsWith("primary:")) {
-            val relPath = docId.removePrefix("primary:")
-            File(Environment.getExternalStorageDirectory(), relPath).canonicalPath
+        if (docId == "primary" || docId.startsWith("primary:")) {
+            val relPath = docId.removePrefix("primary").removePrefix(":")
+            if (relPath.isEmpty()) {
+                Environment.getExternalStorageDirectory().canonicalPath
+            } else {
+                File(Environment.getExternalStorageDirectory(), relPath).canonicalPath
+            }
         } else {
-            val parts = docId.split(":")
-            if (parts.size >= 2) {
-                val volumeId = parts[0]
-                val relPath = parts[1]
-                val storageDir = File("/storage/$volumeId")
-                if (storageDir.exists()) {
-                    File(storageDir, relPath).canonicalPath
-                } else {
-                    File(Environment.getExternalStorageDirectory(), relPath).canonicalPath
-                }
+            val parts = docId.split(":", limit = 2)
+            val volumeId = parts[0]
+            val relPath = parts.getOrNull(1).orEmpty()
+            val storageDir = File("/storage/$volumeId")
+            if (storageDir.exists()) {
+                if (relPath.isEmpty()) storageDir.canonicalPath else File(storageDir, relPath).canonicalPath
+            } else if (parts.size >= 2) {
+                File(Environment.getExternalStorageDirectory(), relPath).canonicalPath
             } else {
                 null
             }

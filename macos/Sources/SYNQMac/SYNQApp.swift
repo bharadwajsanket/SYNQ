@@ -1,100 +1,184 @@
 import AppKit
 import SwiftUI
 
-func makeSynqDeviceIcon(size: CGFloat) -> NSImage {
+func makeSynqDeviceIcon(size: CGFloat, insetFraction: CGFloat = 0.0) -> NSImage {
     let imgSize = NSSize(width: size, height: size)
     return NSImage(size: imgSize, flipped: false) { rect in
         guard let context = NSGraphicsContext.current?.cgContext else { return false }
         context.setAllowsAntialiasing(true)
         context.setShouldAntialias(true)
 
-        // Squircle tile
-        let corner = size * 0.22
-        let tilePath = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        let inset = size * insetFraction
+        let tileRect = rect.insetBy(dx: inset, dy: inset)
+        let tileSize = tileRect.width
+        let corner = tileSize * 0.223
+        let tilePath = CGPath(roundedRect: tileRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+
         context.saveGState()
         context.addPath(tilePath)
         context.clip()
 
-        // Background gradient: deep navy to dark blue
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        // 1. Deep Midnight Navy Base Gradient
         let bgColors = [
-            NSColor(calibratedRed: 13/255, green: 42/255, blue: 122/255, alpha: 1.0).cgColor,
-            NSColor(calibratedRed: 6/255, green: 22/255, blue: 79/255, alpha: 1.0).cgColor
+            NSColor(calibratedRed: 14/255, green: 37/255, blue: 71/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 8/255, green: 18/255, blue: 36/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 5/255, green: 11/255, blue: 22/255, alpha: 1.0).cgColor
         ] as CFArray
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0.0, 1.0]) {
-            context.drawLinearGradient(grad, start: CGPoint(x: size / 2, y: size), end: CGPoint(x: size / 2, y: 0), options: [])
+        if let bgGrad = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 0.45, 1.0]) {
+            context.drawLinearGradient(
+                bgGrad,
+                start: CGPoint(x: tileRect.minX + tileSize * 0.12, y: tileRect.maxY - tileSize * 0.08),
+                end: CGPoint(x: tileRect.maxX - tileSize * 0.12, y: tileRect.minY + tileSize * 0.08),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
         }
 
-        // Top edge specular line
-        context.setLineWidth(1.0)
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.2).cgColor)
+        // 2. Top-left Cyan & Bottom-right Electric Blue Radial Blooms
+        let tlColors = [
+            NSColor(calibratedRed: 56/255, green: 189/255, blue: 248/255, alpha: 0.42).cgColor,
+            NSColor(calibratedRed: 2/255, green: 132/255, blue: 199/255, alpha: 0.12).cgColor,
+            NSColor.clear.cgColor
+        ] as CFArray
+        if let tlGrad = CGGradient(colorsSpace: colorSpace, colors: tlColors, locations: [0.0, 0.45, 1.0]) {
+            let center = CGPoint(x: tileRect.minX + tileSize * 0.18, y: tileRect.maxY - tileSize * 0.16)
+            context.drawRadialGradient(tlGrad, startCenter: center, startRadius: 0, endCenter: center, endRadius: tileSize * 0.56, options: [])
+        }
+
+        let brColors = [
+            NSColor(calibratedRed: 0/255, green: 210/255, blue: 255/255, alpha: 0.44).cgColor,
+            NSColor(calibratedRed: 37/255, green: 99/255, blue: 235/255, alpha: 0.14).cgColor,
+            NSColor.clear.cgColor
+        ] as CFArray
+        if let brGrad = CGGradient(colorsSpace: colorSpace, colors: brColors, locations: [0.0, 0.45, 1.0]) {
+            let center = CGPoint(x: tileRect.maxX - tileSize * 0.16, y: tileRect.minY + tileSize * 0.16)
+            context.drawRadialGradient(brGrad, startCenter: center, startRadius: 0, endCenter: center, endRadius: tileSize * 0.54, options: [])
+        }
+
+        // Helper coordinate transform from 100x100 SVG-like space (top-down) to AppKit bottom-up
+        let s = tileSize / 100.0
+        func pt(_ x: CGFloat, _ yTop: CGFloat) -> CGPoint {
+            CGPoint(x: tileRect.minX + (x + 2.0) * s, y: tileRect.maxY - (yTop + 0.4) * s)
+        }
+        func rectFromTop(_ x: CGFloat, _ yTop: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: tileRect.minX + (x + 2.0) * s, y: tileRect.maxY - (yTop + 0.4 + h) * s, width: w * s, height: h * s)
+        }
+
+        // 3. MacBook Lid (left-center)
+        let macRect = rectFromTop(22.0, 28.0, 45.5, 33.0)
+        let macPath = CGPath(roundedRect: macRect, cornerWidth: 5.2 * s, cornerHeight: 5.2 * s, transform: nil)
+        context.addPath(macPath)
+        context.setFillColor(NSColor(calibratedRed: 9/255, green: 21/255, blue: 43/255, alpha: 0.72).cgColor)
+        context.fillPath()
+
+        context.saveGState()
+        context.addPath(macPath)
+        context.setLineWidth(3.2 * s)
+        context.replacePathWithStrokedPath()
+        context.clip()
+        let macStrokeColors = [
+            NSColor.white.cgColor,
+            NSColor(calibratedRed: 203/255, green: 213/255, blue: 225/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 96/255, green: 165/255, blue: 250/255, alpha: 0.65).cgColor,
+            NSColor(calibratedRed: 30/255, green: 58/255, blue: 138/255, alpha: 0.35).cgColor
+        ] as CFArray
+        if let macGrad = CGGradient(colorsSpace: colorSpace, colors: macStrokeColors, locations: [0.0, 0.3, 0.7, 1.0]) {
+            context.drawLinearGradient(macGrad, start: CGPoint(x: macRect.minX, y: macRect.maxY), end: CGPoint(x: macRect.maxX, y: macRect.minY), options: [])
+        }
+        context.restoreGState()
+
+        // 4. MacBook Base Bar (rounded bottom-left, fading behind phone)
+        let basePath = CGMutablePath()
+        basePath.move(to: pt(16.0, 61.0))
+        basePath.addLine(to: pt(61.5, 61.0))
+        basePath.addLine(to: pt(61.5, 65.5))
+        basePath.addLine(to: pt(21.0, 65.5))
+        basePath.addQuadCurve(to: pt(16.0, 61.0), control: pt(16.0, 65.5))
+        basePath.closeSubpath()
+
+        context.saveGState()
+        context.addPath(basePath)
+        context.clip()
+        let baseColors = [
+            NSColor(calibratedRed: 248/255, green: 250/255, blue: 252/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 147/255, green: 197/255, blue: 253/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 37/255, green: 99/255, blue: 235/255, alpha: 0.55).cgColor,
+            NSColor(calibratedRed: 15/255, green: 23/255, blue: 42/255, alpha: 0.0).cgColor
+        ] as CFArray
+        if let baseGrad = CGGradient(colorsSpace: colorSpace, colors: baseColors, locations: [0.0, 0.4, 0.82, 1.0]) {
+            context.drawLinearGradient(baseGrad, start: pt(16.0, 63.0), end: pt(61.5, 63.0), options: [])
+        }
+        context.restoreGState()
+
+        // 5. Upright Phone (right-foreground) with separation shadow
+        let phoneRect = rectFromTop(59.0, 38.2, 21.0, 33.0)
+        let phonePath = CGPath(roundedRect: phoneRect, cornerWidth: 4.8 * s, cornerHeight: 4.8 * s, transform: nil)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: -2.0 * s, height: -2.0 * s), blur: 6.0 * s, color: NSColor(calibratedRed: 3/255, green: 8/255, blue: 18/255, alpha: 0.82).cgColor)
+        context.addPath(phonePath)
+        context.setFillColor(NSColor(calibratedRed: 7/255, green: 18/255, blue: 38/255, alpha: 0.94).cgColor)
+        context.fillPath()
+        context.restoreGState()
+
+        context.saveGState()
+        context.addPath(phonePath)
+        context.setLineWidth(2.8 * s)
+        context.replacePathWithStrokedPath()
+        context.clip()
+        let phoneStrokeColors = [
+            NSColor.white.cgColor,
+            NSColor(calibratedRed: 186/255, green: 230/255, blue: 253/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 56/255, green: 189/255, blue: 248/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 96/255, green: 165/255, blue: 250/255, alpha: 1.0).cgColor
+        ] as CFArray
+        if let phoneGrad = CGGradient(colorsSpace: colorSpace, colors: phoneStrokeColors, locations: [0.0, 0.4, 0.78, 1.0]) {
+            context.drawLinearGradient(phoneGrad, start: CGPoint(x: phoneRect.minX, y: phoneRect.maxY), end: CGPoint(x: phoneRect.maxX, y: phoneRect.minY), options: [])
+        }
+        context.restoreGState()
+
+        // Phone Speaker Pill
+        let speakerRect = rectFromTop(67.0, 41.6, 5.0, 1.3)
+        let speakerPath = CGPath(roundedRect: speakerRect, cornerWidth: 0.65 * s, cornerHeight: 0.65 * s, transform: nil)
+        context.addPath(speakerPath)
+        context.setFillColor(NSColor(calibratedRed: 147/255, green: 197/255, blue: 253/255, alpha: 0.8).cgColor)
+        context.fillPath()
+
+        // 6. Continuous S-Shaped Connecting Ribbon
+        let ribbonPath = CGMutablePath()
+        ribbonPath.move(to: pt(34.8, 54.8))
+        ribbonPath.addCurve(to: pt(54.6, 52.0), control1: pt(40.5, 45.4), control2: pt(47.8, 46.2))
+        ribbonPath.addCurve(to: pt(73.4, 55.4), control1: pt(60.8, 57.0), control2: pt(67.2, 59.0))
+        ribbonPath.addCurve(to: pt(53.2, 55.4), control1: pt(67.8, 62.6), control2: pt(59.8, 60.8))
+        ribbonPath.addCurve(to: pt(34.8, 54.8), control1: pt(46.8, 49.8), control2: pt(41.2, 49.2))
+        ribbonPath.closeSubpath()
+
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 4.5 * s, color: NSColor(calibratedRed: 0/255, green: 240/255, blue: 255/255, alpha: 0.65).cgColor)
+        context.addPath(ribbonPath)
+        context.clip()
+        let ribbonColors = [
+            NSColor(calibratedRed: 2/255, green: 132/255, blue: 199/255, alpha: 0.0).cgColor,
+            NSColor(calibratedRed: 34/255, green: 211/255, blue: 238/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 0/255, green: 240/255, blue: 255/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 2/255, green: 132/255, blue: 199/255, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 30/255, green: 58/255, blue: 138/255, alpha: 0.0).cgColor
+        ] as CFArray
+        if let ribbonGrad = CGGradient(colorsSpace: colorSpace, colors: ribbonColors, locations: [0.0, 0.22, 0.52, 0.82, 1.0]) {
+            context.drawLinearGradient(ribbonGrad, start: pt(34.8, 53.0), end: pt(73.4, 56.0), options: [])
+        }
+        context.restoreGState()
+
+        context.restoreGState()
+
+        // 7. Outer Specular Tile Rim
+        context.saveGState()
+        context.setLineWidth(max(1.0, 0.6 * s))
+        context.setStrokeColor(NSColor(calibratedRed: 186/255, green: 230/255, blue: 253/255, alpha: 0.45).cgColor)
         context.addPath(tilePath)
         context.strokePath()
-
-        // Scale factors for Mac & Phone inside the squircle
-        let s = size / 100.0
-
-        // Mac Stand
-        let standFoot = CGPath(roundedRect: CGRect(x: 28 * s, y: 22 * s, width: 22 * s, height: 2.5 * s), cornerWidth: 1.2 * s, cornerHeight: 1.2 * s, transform: nil)
-        context.addPath(standFoot)
-        context.setFillColor(NSColor(calibratedRed: 74/255, green: 111/255, blue: 165/255, alpha: 0.9).cgColor)
-        context.fillPath()
-
-        let standNeck = CGPath(roundedRect: CGRect(x: 37 * s, y: 24 * s, width: 4 * s, height: 12 * s), cornerWidth: 1 * s, cornerHeight: 1 * s, transform: nil)
-        context.addPath(standNeck)
-        context.fillPath()
-
-        // Mac Monitor Frame
-        let macRect = CGRect(x: 16 * s, y: 35 * s, width: 46 * s, height: 32 * s)
-        let macPath = CGPath(roundedRect: macRect, cornerWidth: 3.5 * s, cornerHeight: 3.5 * s, transform: nil)
-        context.addPath(macPath)
-        context.setFillColor(NSColor(calibratedRed: 16/255, green: 36/255, blue: 85/255, alpha: 1.0).cgColor)
-        context.fillPath()
-        context.addPath(macPath)
-        context.setLineWidth(1.8 * s)
-        context.setStrokeColor(NSColor(calibratedRed: 123/255, green: 158/255, blue: 204/255, alpha: 0.9).cgColor)
-        context.strokePath()
-
-        // Phone Frame
-        let phoneRect = CGRect(x: 52 * s, y: 18 * s, width: 26 * s, height: 48 * s)
-        let phonePath = CGPath(roundedRect: phoneRect, cornerWidth: 5 * s, cornerHeight: 5 * s, transform: nil)
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: -2 * s, height: -2 * s), blur: 4 * s, color: NSColor.black.withAlphaComponent(0.5).cgColor)
-        context.addPath(phonePath)
-        context.setFillColor(NSColor(calibratedRed: 10/255, green: 26/255, blue: 68/255, alpha: 1.0).cgColor)
-        context.fillPath()
         context.restoreGState()
 
-        context.addPath(phonePath)
-        context.setLineWidth(1.8 * s)
-        context.setStrokeColor(NSColor(calibratedRed: 123/255, green: 158/255, blue: 204/255, alpha: 0.9).cgColor)
-        context.strokePath()
-
-        // Connecting Sync Bridge
-        let bridgePath = CGMutablePath()
-        bridgePath.move(to: CGPoint(x: 35 * s, y: 51 * s))
-        bridgePath.addCurve(to: CGPoint(x: 65 * s, y: 42 * s),
-                            control1: CGPoint(x: 46 * s, y: 58 * s),
-                            control2: CGPoint(x: 54 * s, y: 35 * s))
-
-        context.saveGState()
-        context.setShadow(offset: .zero, blur: 4 * s, color: NSColor(calibratedRed: 0/255, green: 229/255, blue: 255/255, alpha: 0.8).cgColor)
-        context.addPath(bridgePath)
-        context.setLineWidth(2.5 * s)
-        context.setLineCap(.round)
-        context.setStrokeColor(NSColor(calibratedRed: 0/255, green: 229/255, blue: 255/255, alpha: 1.0).cgColor)
-        context.strokePath()
-        context.restoreGState()
-
-        for pt in [CGPoint(x: 35 * s, y: 51 * s), CGPoint(x: 65 * s, y: 42 * s)] {
-            context.addArc(center: pt, radius: 2.2 * s, startAngle: 0, endAngle: .pi * 2, clockwise: true)
-            context.setFillColor(NSColor(calibratedRed: 0/255, green: 229/255, blue: 255/255, alpha: 1.0).cgColor)
-            context.fillPath()
-            context.addArc(center: pt, radius: 1.0 * s, startAngle: 0, endAngle: .pi * 2, clockwise: true)
-            context.setFillColor(NSColor.white.cgColor)
-            context.fillPath()
-        }
-
-        context.restoreGState()
         return true
     }
 }
@@ -180,7 +264,7 @@ struct SYNQApp: App {
                 pairing: pairing,
                 settings: settings,
                 favourites: favourites,
-                onOpenSettings: settingsWindow.show
+                onOpenSettings: { settingsWindow.show() }
             )
         } label: {
             Image(nsImage: menuBarIcon)
@@ -198,8 +282,10 @@ struct SYNQApp: App {
             connectionState = .connected
         case .connecting, .verification:
             connectionState = .connecting(pulse: connectingPulse)
-        case .idle, .failed:
+        case .idle:
             connectionState = .disconnected
+        case .failed:
+            connectionState = .error
         }
         return makeMenuBarIcon(state: connectionState)
     }
@@ -290,7 +376,9 @@ private struct SYNQPanel: View {
             .animation(.easeInOut(duration: 0.18), value: screen)
             .animation(.easeInOut(duration: 0.18), value: panelHeight)
         }
-        .onAppear { pairing.refreshNotificationAuthorization() }
+        .onAppear {
+            pairing.refreshNotificationAuthorization()
+        }
         .onAppear {
             if pairing.guestTransferPanelRequested { screen = .guest }
             if pairing.fileDropPanelRequested { screen = .fileDrop }
@@ -340,46 +428,57 @@ private struct SYNQPanel: View {
 
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // A. Compact Header
             HStack(spacing: 10) {
-                Image(nsImage: makeSynqDeviceIcon(size: 34))
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SYNQ").font(.headline)
-                    Text(headerSubtitle).font(.caption).foregroundStyle(.secondary)
+                Image(nsImage: makeSynqDeviceIcon(size: 28))
+                    .frame(width: 28, height: 28)
+                HStack(spacing: 6) {
+                    Text("SYNQ")
+                        .font(.system(size: 14, weight: .semibold))
+                    connectionRouteBadge
+                }
+                if !isConnected {
+                    Text("· Local Wi-Fi")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if settings.quietModeEnabled {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Image(systemName: "moon.fill")
                             .font(.system(size: 9, weight: .semibold))
                         Text("Quiet")
                             .font(.system(size: 10, weight: .medium))
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.15))
-                    .clipShape(Capsule())
+                    .background(Color.secondary.opacity(0.14), in: Capsule())
                     .foregroundStyle(.secondary)
                     .help("Quiet Mode is active")
                 }
-                Circle()
-                    .fill(isConnected ? Color.green : Color.secondary.opacity(0.45))
-                    .frame(width: 8, height: 8)
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .modifier(NativeLiquidGlassCircleButtonModifier())
+                .help("SYNQ Settings")
             }
             .padding(.bottom, 12)
 
             Group {
                 if case .idle = pairing.state {
-                    // The device list scrolls independently; keep the privacy
-                    // notice visible above the fixed footer at every scroll position.
-                    VStack(alignment: .leading, spacing: 10) {
-                        nearbyDevices
-                        if !pairing.fileTransfers.isEmpty {
-                            Divider()
-                            FileTransfersSummaryButton(count: pairing.fileTransfers.count) {
-                                pairing.showFileTransferWindow()
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            nearbyDevices
+                            if !pairing.fileTransfers.isEmpty {
+                                FileTransfersSummaryButton(count: pairing.fileTransfers.count) {
+                                    pairing.showFileTransferWindow()
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
@@ -391,32 +490,65 @@ private struct SYNQPanel: View {
                 }
             }
 
-            Divider().padding(.top, 10)
             HStack(spacing: 8) {
-                footerButton("Settings", icon: "gearshape", action: onOpenSettings)
-                    .help("Settings")
                 if !isConnected {
-                    footerButton("Guest Share", icon: "person.crop.circle.badge.plus") {
+                    footerButton("Guest Share", icon: "qrcode") {
                         if !pairing.guestTransferManager.isSessionActive {
                             pairing.guestTransferManager.startSession()
                         }
                         pairing.guestTransferPanelRequested = true
-                        withAnimation(.easeInOut(duration: 0.18)) { screen = .guest }
+                        withAnimation(.easeInOut(duration: 0.16)) { screen = .guest }
                     }
                     .help("Receive files from nearby guests via QR code")
+                } else if !pairing.fileTransfers.isEmpty {
+                    footerButton("Transfers", icon: "arrow.up.arrow.down.circle") {
+                        pairing.showFileTransferWindow()
+                    }
+                    .help("View file transfers")
                 }
+                Spacer(minLength: 0)
                 footerButton("Quit", icon: "power", isDestructive: true) {
                     NSApplication.shared.terminate(nil)
                 }
                 .help("Quit SYNQ")
+                if isConnected && pairing.fileTransfers.isEmpty {
+                    Spacer(minLength: 0)
+                }
             }
             .font(.caption)
-            .padding(.top, 10)
+            .padding(.top, 14)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
-        .padding(.bottom, 16)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var connectionRouteBadge: some View {
+        let (label, color): (String, Color) = {
+            switch pairing.state {
+            case .connected:
+                return ("Local", .green)
+            case .connecting, .verification:
+                return ("Connecting", .orange)
+            case .failed:
+                return ("Error", .red)
+            case .idle:
+                return ("Offline", .secondary)
+            }
+        }()
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(isConnected ? color : .secondary)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.12), in: Capsule())
     }
 
     @ViewBuilder
@@ -446,24 +578,26 @@ private struct SYNQPanel: View {
     }
 
     private var headerSubtitle: String {
-        if case .connected = pairing.state { return "Connected securely" }
+        if case let .connected(_, name) = pairing.state {
+            return "\(name) · Local Wi-Fi"
+        }
         return "Ready on your local network"
     }
 
     @ViewBuilder
     private func connectedCard(name: String) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.12))
+                        Circle()
+                            .fill(Color.accentColor)
                         Image(systemName: "iphone.gen3")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
                         if pairing.isFeatureAvailable(.battery) {
                             if let battery = pairing.remoteBattery {
                                 Label(
@@ -480,8 +614,8 @@ private struct SYNQPanel: View {
                     Spacer()
                     Button { pairing.dismiss() } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .frame(width: 18, height: 18)
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 24, height: 24)
                             .background(Circle().fill(.quaternary))
                     }
                     .buttonStyle(.plain)
@@ -489,8 +623,9 @@ private struct SYNQPanel: View {
                     .disabled(pairing.fileTransferActive)
                     .help("Disconnect")
                 }
-                .padding(10)
-                .modifier(NativeCardMaterialFallbackModifier(cornerRadius: 12))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .modifier(NativeCardMaterialFallbackModifier(cornerRadius: 24))
 
                 if let call = pairing.remoteCall {
                     VStack(alignment: .leading, spacing: 10) {
@@ -532,23 +667,33 @@ private struct SYNQPanel: View {
                     )
                 }
 
-                LazyVGrid(columns: quickActionColumns, spacing: 8) {
-                    actionButton("SYNQ View", icon: "iphone.and.arrow.forward") {
-                        pairing.startScreenMirror()
+                // Primary 3-up Action Strip: Send Files · Clipboard · SYNQ View
+                HStack(spacing: 8) {
+                    if pairing.isFeatureAvailable(.files) {
+                        primaryActionTile("Send Files", icon: "paperplane.fill") {
+                            pairing.showFileDropWindow()
+                        }
                     }
                     if pairing.isFeatureAvailable(.clipboard) {
-                        actionButton("Clipboard", icon: "doc.on.clipboard") { pairing.sendClipboard() }
+                        primaryActionTile("Clipboard", icon: "doc.on.clipboard.fill") {
+                            pairing.sendClipboard()
+                        }
                     }
+                    primaryActionTile("SYNQ View", icon: "iphone.and.arrow.forward") {
+                        pairing.startScreenMirror()
+                    }
+                }
+
+                LazyVGrid(columns: quickActionColumns, spacing: 8) {
                     if pairing.isFeatureAvailable(.files) {
-                        actionButton("Send File", icon: "paperplane") { pairing.showFileDropWindow() }
-                        actionButton("Browse Files", icon: "folder") { pairing.showRemoteFileBrowser() }
+                        actionButton("Browse", icon: "folder") { pairing.showRemoteFileBrowser() }
                     }
                     if pairing.macRinging || pairing.androidRinging {
-                        actionButton("Stop Ringing", icon: "stop.circle.fill") {
+                        actionButton("Stop Ring", icon: "stop.circle.fill") {
                             pairing.stopFinding()
                         }
                     } else if pairing.isFeatureAvailable(.findDevice) {
-                        actionButton("Find Device", icon: "bell") {
+                        actionButton("Find", icon: "bell") {
                             pairing.findAndroid()
                         }
                         .contextMenu {
@@ -567,7 +712,7 @@ private struct SYNQPanel: View {
                         }
                         .help(pairing.isFeatureAvailable(.ping) ? "Ring phone (right-click to Ping)" : "Ring phone to locate it")
                     } else if pairing.isFeatureAvailable(.ping) {
-                        actionButton("Ping Phone", icon: "wave.3.right") {
+                        actionButton("Ping", icon: "wave.3.right") {
                             pairing.sendPing()
                         }
                         .help("Play a short alert on Android")
@@ -600,25 +745,31 @@ private struct SYNQPanel: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                if let status = pairing.clipboardStatus {
-                    Label(status, systemImage: status == "Delivered" ? "checkmark.circle.fill" : "clock")
+                let activeStatusMessage: (text: String, icon: String, isError: Bool)? = {
+                    if let status = pairing.findDeviceStatus {
+                        let isErr = status.contains("not") || status.contains("off") || status.contains("did not")
+                        let icon = (status.contains("ringing") || status.contains("Ringing")) ? "bell.fill" : (isErr ? "exclamationmark.circle" : "checkmark.circle.fill")
+                        return (status, icon, isErr)
+                    }
+                    if let status = pairing.clipboardStatus {
+                        return (status, status == "Delivered" ? "checkmark.circle.fill" : "clock", false)
+                    }
+                    if let status = pairing.callStatus {
+                        return (status, status == "Call started on Android" ? "phone.fill" : "phone.badge.clock", false)
+                    }
+                    if let status = pairing.pingStatus {
+                        return (status, status == "Ping delivered" ? "checkmark.circle.fill" : "wave.3.right", false)
+                    }
+                    return nil
+                }()
+                if let statusInfo = activeStatusMessage {
+                    Label(statusInfo.text, systemImage: statusInfo.icon)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let status = pairing.callStatus {
-                    Label(status, systemImage: status == "Call started on Android" ? "phone.fill" : "phone.badge.clock")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let status = pairing.pingStatus {
-                    Label(status, systemImage: status == "Ping delivered" ? "checkmark.circle.fill" : "wave.3.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let status = pairing.findDeviceStatus {
-                    Label(status, systemImage: status.contains("ringing") || status.contains("Ringing") ? "bell.fill" : (status.contains("not") || status.contains("off") || status.contains("did not") ? "exclamationmark.circle" : "checkmark.circle.fill"))
-                        .font(.caption)
-                        .foregroundStyle(status.contains("not") || status.contains("off") || status.contains("did not") ? .red : .secondary)
+                        .foregroundStyle(statusInfo.isError ? Color.red : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(NativeCardMaterialFallbackModifier(cornerRadius: 10))
                 }
                 if pairing.isFeatureAvailable(.notifications) && !pairing.notificationsAuthorized {
                     Button { pairing.enableNotifications() } label: {
@@ -635,22 +786,28 @@ private struct SYNQPanel: View {
         }
 
     private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        return Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 22, height: 20)
-                    .foregroundStyle(Color.accentColor)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Color.accentColor.opacity(0.18))
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .frame(width: 28, height: 28)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(height: 44)
+            .contentShape(Capsule())
         }
-        .modifier(NativeLiquidGlassButtonModifier())
+        .modifier(NativeLiquidGlassButtonModifier(isCapsule: true))
         .accessibilityLabel(title)
         .accessibilityHint("Runs the \(title.lowercased()) action for the connected device")
     }
@@ -658,19 +815,13 @@ private struct SYNQPanel: View {
     private func footerButton(_ title: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 7)
                 .foregroundStyle(isDestructive ? Color.red : Color.primary)
-                .background(
-                    (isDestructive ? Color.red : Color.primary).opacity(isDestructive ? 0.12 : 0.06),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
         }
-        .buttonStyle(.plain)
+        .modifier(NativeLiquidGlassButtonModifier(isCapsule: true))
     }
 
     private var sortedNearbyPeers: [DiscoveredPeer] {
@@ -821,7 +972,7 @@ private struct SYNQPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func statusCard(title: String, detail: String, progress: Bool) -> some View {
@@ -888,43 +1039,87 @@ private struct SYNQPanel: View {
     private var quickActionColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 8), GridItem(.flexible())]
     }
+
+    private func primaryActionTile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 6) {
+            Button(action: action) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 46, height: 46)
+            }
+            .modifier(NativeLiquidGlassCircleButtonModifier())
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(title)
+    }
 }
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General"
     case appearance = "Appearance"
-    case devices = "Devices & Connection"
+    case devices = "Devices"
     case clipboard = "Clipboard"
+    case media = "Media & Shortcuts"
     case notifications = "Notifications"
-    case transfers = "Transfers"
+    case transfers = "Transfers & Privacy"
     case privacy = "Privacy"
-    case updates = "Software Update"
+    case updates = "Updates & About"
     case about = "About"
+
+    static let sidebarCategories: [SettingsCategory] = [
+        .general, .devices, .clipboard, .media, .notifications, .transfers, .updates
+    ]
 
     var id: String { rawValue }
     var title: String { rawValue }
 
+    var searchKeywords: String {
+        switch self {
+        case .general, .appearance:
+            return "device name startup launch at login appearance theme liquid glass"
+        case .devices:
+            return "devices paired local network wifi usb discovery connect"
+        case .clipboard:
+            return "universal clipboard pasteboard images videos documents files cache"
+        case .media:
+            return "media player spotify music keyboard shortcuts calls"
+        case .notifications:
+            return "notifications alerts quiet mode banners"
+        case .transfers, .privacy:
+            return "transfers received folder drive guest share privacy encryption phone links permissions"
+        case .updates, .about:
+            return "updates check version about diagnostics"
+        }
+    }
+
     var icon: String {
         switch self {
         case .general: return "gearshape"
-        case .appearance: return "paintpalette"
+        case .appearance: return "paintbrush"
         case .devices: return "laptopcomputer.and.iphone"
         case .clipboard: return "doc.on.clipboard"
+        case .media: return "play.circle"
         case .notifications: return "bell.badge"
-        case .transfers: return "arrow.left.arrow.right"
+        case .transfers: return "arrow.up.arrow.down.circle"
         case .privacy: return "hand.raised"
-        case .updates: return "arrow.triangle.2.circlepath.circle"
+        case .updates: return "arrow.down.circle"
         case .about: return "info.circle"
         }
     }
 }
 
 @MainActor
-private final class SettingsWindowController {
+private final class SettingsWindowController: ObservableObject {
     private let discovery: BonjourDiscovery
     private let pairing: PairingCoordinator
     private let settings: SYNQSettings
     private var window: NSWindow?
+    @Published var requestedCategory: SettingsCategory = .general
 
     init(discovery: BonjourDiscovery, pairing: PairingCoordinator, settings: SYNQSettings) {
         self.discovery = discovery
@@ -932,12 +1127,23 @@ private final class SettingsWindowController {
         self.settings = settings
     }
 
-    func show() {
+    func show(selecting category: SettingsCategory? = nil) {
+        if let category {
+            requestedCategory = category
+        }
         if window == nil {
-            let content = SettingsView(discovery: discovery, pairing: pairing, settings: settings)
+            let content = SettingsView(
+                discovery: discovery,
+                pairing: pairing,
+                settings: settings,
+                windowController: self
+            )
             let created = NSWindow(contentViewController: NSHostingController(rootView: content))
             created.title = "SYNQ Settings"
-            created.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            created.titlebarAppearsTransparent = true
+            created.isOpaque = false
+            created.backgroundColor = .clear
             created.setContentSize(NSSize(width: 740, height: 530))
             created.minSize = NSSize(width: 660, height: 460)
             created.isReleasedWhenClosed = false
@@ -954,29 +1160,52 @@ private struct SettingsView: View {
     @ObservedObject var discovery: BonjourDiscovery
     @ObservedObject var pairing: PairingCoordinator
     @ObservedObject var settings: SYNQSettings
+    @ObservedObject var windowController: SettingsWindowController
     @ObservedObject private var updateManager = SYNQUpdateManager.shared
     @State private var selectedCategory: SettingsCategory? = .general
     @State private var editedName = ""
     @State private var phoneLinkStatus: String?
+    @State private var searchText = ""
     @AppStorage("settings.appearance") private var appearancePreference: String = "system"
+
+    private var filteredCategories: [SettingsCategory] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return SettingsCategory.sidebarCategories }
+        return SettingsCategory.sidebarCategories.filter { category in
+            let haystack = "\(category.title) \(category.searchKeywords)".lowercased()
+            if haystack.contains(query) { return true }
+            var qi = query.startIndex
+            for ch in haystack where qi < query.endIndex {
+                if ch == query[qi] { qi = query.index(after: qi) }
+            }
+            return qi == query.endIndex
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsCategory.allCases, selection: $selectedCategory) { category in
+            List(filteredCategories, selection: $selectedCategory) { category in
                 NavigationLink(value: category) {
                     Label(category.title, systemImage: category.icon)
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .searchable(text: $searchText, placement: .sidebar, prompt: "Search settings")
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 240)
         } detail: {
             detailContent(for: selectedCategory ?? .general)
                 .frame(minWidth: 460, minHeight: 460)
         }
+        .background(LiquidGlassWindowBackdrop())
         .onAppear {
             editedName = settings.deviceName
+            selectedCategory = windowController.requestedCategory
             pairing.refreshNotificationAuthorization()
             settings.refreshLoginItemStatus()
+        }
+        .onChange(of: windowController.requestedCategory) { newCategory in
+            selectedCategory = newCategory
         }
     }
 
@@ -986,25 +1215,31 @@ private struct SettingsView: View {
             switch category {
             case .general:
                 generalSection
+                appearanceSection
             case .appearance:
+                generalSection
                 appearanceSection
             case .devices:
                 devicesSection
             case .clipboard:
                 clipboardSection
+            case .media:
+                mediaAndShortcutsSection
             case .notifications:
                 notificationsSection
             case .transfers:
                 transfersSection
-            case .privacy:
                 privacySection
-            case .updates:
+            case .privacy:
+                transfersSection
+                privacySection
+            case .updates, .about:
                 updatesSection
-            case .about:
                 aboutSection
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Sections
@@ -1034,7 +1269,10 @@ private struct SettingsView: View {
                 Text(message).font(.caption).foregroundStyle(.red)
             }
         }
+    }
 
+    @ViewBuilder
+    private var mediaAndShortcutsSection: some View {
         MediaSettingsView(media: pairing.mediaController, settings: settings)
         ShortcutSettingsView(shortcuts: pairing.shortcuts)
     }
@@ -1117,23 +1355,83 @@ private struct SettingsView: View {
         }
     }
 
+    @State private var clipboardTypesExpanded = false
+
     @ViewBuilder
     private var clipboardSection: some View {
-        Section("Clipboard Synchronisation") {
-            Toggle("Enable clipboard sharing", isOn: Binding(
+        Section("Universal Clipboard") {
+            Toggle("Enable Universal Clipboard", isOn: Binding(
                 get: { settings.globalFeatures[.clipboard] != false },
                 set: { settings.setGlobal(.clipboard, enabled: $0) }
             ))
             if settings.globalFeatures[.clipboard] != false {
-                Toggle("Auto-sync copied text to Android", isOn: Binding(
+                Toggle("Mac → Android (Automatic)", isOn: Binding(
                     get: { settings.clipboardAutoSync },
                     set: { settings.setClipboardAutoSync($0) }
                 ))
-                .padding(.leading, 18)
+                Toggle("Android → Mac (Explicit capture)", isOn: Binding(
+                    get: { settings.clipboardAndroidToMacEnabled },
+                    set: { settings.setClipboardAndroidToMacEnabled($0) }
+                ))
+            }
+        }
 
-                Text("When enabled, plain text copied on your Mac is sent directly to your connected Android phone without needing to click the Clipboard button.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .padding(.leading, 18)
+        if settings.globalFeatures[.clipboard] != false {
+            Section("Content Types") {
+                DisclosureGroup("Supported content types", isExpanded: $clipboardTypesExpanded) {
+                    Toggle("Text & rich text", isOn: Binding(
+                        get: { settings.clipboardTextEnabled },
+                        set: { settings.setClipboardTextEnabled($0) }
+                    ))
+                    Toggle("Images (PNG, JPEG, HEIC)", isOn: Binding(
+                        get: { settings.clipboardImagesEnabled },
+                        set: { settings.setClipboardImagesEnabled($0) }
+                    ))
+                    Toggle("Videos (streamed)", isOn: Binding(
+                        get: { settings.clipboardVideosEnabled },
+                        set: { settings.setClipboardVideosEnabled($0) }
+                    ))
+                    Toggle("Documents (PDF, Office)", isOn: Binding(
+                        get: { settings.clipboardDocumentsEnabled },
+                        set: { settings.setClipboardDocumentsEnabled($0) }
+                    ))
+                    Toggle("Other supported files", isOn: Binding(
+                        get: { settings.clipboardFilesEnabled },
+                        set: { settings.setClipboardFilesEnabled($0) }
+                    ))
+                }
+            }
+
+            Section("Privacy & Storage") {
+                Toggle("Protect password-manager & sensitive items", isOn: Binding(
+                    get: { settings.clipboardSensitiveProtectionEnabled },
+                    set: { settings.setClipboardSensitiveProtectionEnabled($0) }
+                ))
+                Toggle("Show \"Copied from Android\" notification", isOn: Binding(
+                    get: { settings.clipboardNotificationsEnabled },
+                    set: { settings.setClipboardNotificationsEnabled($0) }
+                ))
+                Picker("Temporary cache limit", selection: Binding(
+                    get: { settings.clipboardMaxTempStorageMB },
+                    set: { settings.setClipboardMaxTempStorageMB($0) }
+                )) {
+                    Text("128 MB").tag(128)
+                    Text("256 MB").tag(256)
+                    Text("512 MB").tag(512)
+                    Text("1 GB").tag(1024)
+                }
+                HStack {
+                    let bytes = UniversalClipboardCacheManager.shared.currentCacheSizeBytes()
+                    let formatted = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                    Text("Cached items: \(formatted)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear Cache") {
+                        UniversalClipboardCacheManager.shared.clearAll()
+                    }
+                    .controlSize(.small)
+                }
             }
         }
     }
@@ -1251,38 +1549,42 @@ private struct SettingsView: View {
 
     @ViewBuilder
     private var updatesSection: some View {
-        Section("Update Preferences") {
-            Picker("Update behavior", selection: $updateManager.preference) {
-                ForEach(UpdatePreference.allCases) { pref in
-                    Text(pref.title).tag(pref)
-                }
-            }
-            .pickerStyle(.radioGroup)
-
-            Text(updateManager.preference.description)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-
-        Section("Software Version") {
+        Section("Software Updates") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
-                    Image(nsImage: makeSynqDeviceIcon(size: 44))
-                        .frame(width: 44, height: 44)
+                    Image(nsImage: makeSynqDeviceIcon(size: 40))
+                        .frame(width: 40, height: 40)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("SYNQ for macOS")
-                            .font(.headline)
-                        Text("Current Version \(updateManager.currentVersion) (Build \(updateManager.currentBuild))")
+                        HStack(spacing: 8) {
+                            Text("SYNQ for macOS")
+                                .font(.headline)
+                            updateStatusBadge
+                        }
+                        Text("Version \(updateManager.currentVersion) (Build \(updateManager.currentBuild))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer()
 
-                    updateStatusBadge
+                    if case .idle = updateManager.status {
+                        Button(action: { updateManager.checkOnly() }) {
+                            Label("Check for Updates", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else if case .upToDate = updateManager.status {
+                        Button(action: { updateManager.checkOnly() }) {
+                            Label("Check for Updates", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else if case .error = updateManager.status {
+                        Button(action: { updateManager.checkOnly() }) {
+                            Label("Retry", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
-                .padding(.vertical, 4)
 
                 if let message = updateManager.lastCheckMessage {
                     Text(message)
@@ -1296,25 +1598,16 @@ private struct SettingsView: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-        }
+            .padding(.vertical, 2)
 
-        Section("Update Actions") {
             switch updateManager.status {
-            case .idle, .upToDate, .error:
-                HStack(spacing: 12) {
-                    Button(action: { updateManager.checkOnly() }) {
-                        Label("Check for Updates", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
+            case .idle, .upToDate:
+                EmptyView()
 
-                    if case let .error(msg) = updateManager.status {
-                        Text(msg)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
+            case let .error(msg):
+                Text(msg)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
             case .checking:
                 HStack(spacing: 10) {
@@ -1325,7 +1618,7 @@ private struct SettingsView: View {
                 }
 
             case let .updateAvailable(manifest):
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SYNQ \(manifest.version) Available")
@@ -1355,7 +1648,7 @@ private struct SettingsView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .textSelection(.enabled)
                             }
-                            .frame(maxHeight: 120)
+                            .frame(maxHeight: 100)
                         }
                     }
 
@@ -1364,13 +1657,11 @@ private struct SettingsView: View {
                             Label("Download & Install", systemImage: "arrow.down.circle.fill")
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
 
                         Button(action: { updateManager.downloadOnly(manifest: manifest) }) {
                             Label("Only Download", systemImage: "arrow.down.to.line")
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.regular)
                     }
                 }
 
@@ -1413,23 +1704,18 @@ private struct SettingsView: View {
                 }
 
             case let .readyToInstall(dmgURL, version):
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text("SYNQ \(version) ready to install")
-                            .font(.headline)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("SYNQ \(version) ready to install").font(.headline)
                     }
-                    Text("The verified disk image is mounted. Drag SYNQ to Applications to complete update.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
                         Button("Open Installer Volume") {
                             updateManager.installUpdate(dmgURL: dmgURL)
                         }
                         .buttonStyle(.borderedProminent)
 
-                        Button("Show Disk Image in Finder") {
+                        Button("Show in Finder") {
                             updateManager.revealDownloadedFile(dmgURL: dmgURL)
                         }
                         .buttonStyle(.bordered)
@@ -1437,16 +1723,11 @@ private struct SettingsView: View {
                 }
 
             case let .downloaded(dmgURL, version):
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text("SYNQ \(version) downloaded")
-                            .font(.headline)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("SYNQ \(version) downloaded").font(.headline)
                     }
-                    Text("The disk image has been saved to your Downloads folder.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
                         Button("Reveal in Finder") {
                             updateManager.revealDownloadedFile(dmgURL: dmgURL)
@@ -1460,6 +1741,17 @@ private struct SettingsView: View {
                     }
                 }
             }
+
+            Picker("Update behavior", selection: $updateManager.preference) {
+                ForEach(UpdatePreference.allCases) { pref in
+                    Text(pref.title).tag(pref)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Text(updateManager.preference.description)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -1527,38 +1819,15 @@ private struct SettingsView: View {
 
     @ViewBuilder
     private var aboutSection: some View {
-        Section {
-            VStack(spacing: 12) {
-                Image(nsImage: makeSynqDeviceIcon(size: 64))
-                    .frame(width: 64, height: 64)
-                    .padding(.top, 8)
-                Text("SYNQ")
-                    .font(.title2)
-                    .fontWeight(.bold)
+        Section("About SYNQ") {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Sync Your Nodes, Unified")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.5.4")")
+                    .font(.subheadline.weight(.medium))
+                Text("A private, local-first bridge connecting your Mac and Android phone seamlessly over encrypted Wi-Fi. No cloud, no accounts, zero telemetry.")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
-
-                Button("Software Update…") {
-                    selectedCategory = .updates
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .padding(.top, 4)
-
-                Divider().padding(.vertical, 8)
-
-                Text("A private, local-first bridge connecting your Mac and Android phone seamlessly over encrypted Wi-Fi.\nNo cloud, no accounts, zero telemetry.")
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
             }
-            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 2)
         }
     }
 

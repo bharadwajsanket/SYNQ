@@ -155,6 +155,8 @@ class PairingCoordinator(
     private val outgoingFileSources = ConcurrentHashMap<String, Uri>()
     private val outgoingLocalFileSources = ConcurrentHashMap<String, File>()
     private val processedSmsSendIds = ConcurrentHashMap.newKeySet<String>()
+    val clipboardSyncEngine = ClipboardSyncEngine()
+    private val incomingClipboardBatches = ConcurrentHashMap<String, IncomingClipboardBatch>()
     val deviceId: String get() = localDeviceId
     var androidShareManager: AndroidShareManager? = null
     var batteryAlertManager: BatteryAlertManager? = null
@@ -185,7 +187,10 @@ class PairingCoordinator(
     init {
         scope.launch {
             settings.state.collect {
-                if (!featureEnabled(SYNQFeature.CLIPBOARD)) mutableClipboardStatus.value = null
+                if (!featureEnabled(SYNQFeature.CLIPBOARD)) {
+                    mutableClipboardStatus.value = null
+                    disableUniversalClipboardAndCleanup()
+                }
                 if (!featureEnabled(SYNQFeature.BATTERY)) mutableRemoteBattery.value = null
                 if (!featureEnabled(SYNQFeature.PING)) clearPingStatus()
                 quickActions.policyChanged()
@@ -377,13 +382,238 @@ class PairingCoordinator(
     }
 
     fun sendClipboard() {
-        val clipboard = appContext.getSystemService(ClipboardManager::class.java) ?: return
-        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(appContext)?.toString().orEmpty()
-        sendText(text)
+        sendUniversalClipboard(appContext)
+    }
+
+    fun sendUniversalClipboard(
+        context: Context = appContext,
+        onResult: (ClipboardSendResult) -> Unit = {},
+    ) {
+        if (!isFeatureAvailable(SYNQFeature.CLIPBOARD) || !settings.state.value.clipboardAndroidToMacEnabled) {
+            mutableClipboardStatus.value = "Universal Clipboard is turned off"
+            onResult(ClipboardSendResult.DISABLED)
+            return
+        }
+        val connectedSession = session
+        if (connectedSession == null || mutableState.value !is PairingState.Connected) {
+            mutableClipboardStatus.value = "Not connected — clipboard was not sent"
+            onResult(ClipboardSendResult.NOT_CONNECTED)
+            return
+        }
+
+        scope.launch(Dispatchers.IO) {
+            when (val extraction = AndroidClipboardExtractor.extract(context, settings.state.value)) {
+                AndroidClipboardExtraction.Empty -> {
+                    mutableClipboardStatus.value = "Clipboard has no supported content"
+                    onResult(ClipboardSendResult.EMPTY)
+                }
+                AndroidClipboardExtraction.SensitiveSkipped -> {
+                    mutableClipboardStatus.value = "Skipped sensitive clipboard content"
+                    onResult(ClipboardSendResult.DISABLED)
+                }
+                is AndroidClipboardExtraction.Text -> {
+                    if (clipboardSyncEngine.shouldSuppressOutgoing(extraction.contentHash)) {
+                        mutableClipboardStatus.value = "Already synced"
+                        onResult(ClipboardSendResult.DELIVERED)
+                        return@launch
+                    }
+                    clipboardSyncEngine.recordSent(extraction.contentHash)
+                    sendClipboardContent(text = extraction.text, html = extraction.html, onResult = onResult)
+                }
+                is AndroidClipboardExtraction.Files -> {
+                    if (clipboardSyncEngine.shouldSuppressOutgoing(extraction.contentHash)) {
+                        extraction.items.filter { it.isTemporaryStagedFile }.forEach { it.file.delete() }
+                        extraction.items.firstOrNull { it.isTemporaryStagedFile }?.file?.parentFile?.deleteRecursively()
+                        mutableClipboardStatus.value = "Already synced"
+                        onResult(ClipboardSendResult.DELIVERED)
+                        return@launch
+                    }
+                    val largeThresholdBytes = settings.state.value.clipboardLargeFileThresholdMB.coerceAtLeast(1) * 1024L * 1024L
+                    val totalBytes = extraction.items.sumOf { it.file.length() }
+                    if (totalBytes > largeThresholdBytes) {
+                        val sizeMb = (totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                        mutableClipboardStatus.value = "Streaming large clipboard payload (${sizeMb} MB)…"
+                    }
+                    clipboardSyncEngine.recordSent(extraction.contentHash)
+                    sendClipboardFilesBatch(
+                        items = extraction.items,
+                        contentHash = extraction.contentHash,
+                        connectedSession = connectedSession,
+                        onResult = onResult,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun sendClipboardFilesBatch(
+        items: List<StagedAndroidClipboardItem>,
+        contentHash: String,
+        connectedSession: Session,
+        onResult: (ClipboardSendResult) -> Unit,
+    ) {
+        if (items.isEmpty()) {
+            onResult(ClipboardSendResult.EMPTY)
+            return
+        }
+        val batchId = UUID.randomUUID().toString().lowercase()
+        val count = items.size
+        mutableClipboardStatus.value = if (count == 1) {
+            "Sending ${items.first().category.displayLabel.lowercase()} to Mac…"
+        } else {
+            "Sending $count items to Mac…"
+        }
+
+        var allSucceeded = true
+        for ((index, item) in items.withIndex()) {
+            if (session !== connectedSession || mutableState.value !is PairingState.Connected) {
+                allSucceeded = false
+                break
+            }
+            val ok = sendSingleClipboardFile(
+                item = item,
+                batchId = batchId,
+                index = index,
+                count = count,
+                contentHash = contentHash,
+                connectedSession = connectedSession,
+            )
+            if (item.isTemporaryStagedFile) {
+                item.file.delete()
+            }
+            if (!ok) {
+                allSucceeded = false
+                break
+            }
+        }
+        if (items.firstOrNull()?.isTemporaryStagedFile == true) {
+            items.firstOrNull()?.file?.parentFile?.deleteRecursively()
+        }
+
+        if (allSucceeded) {
+            mutableClipboardStatus.value = if (count == 1) "Clipboard sent to Mac" else "Sent $count items to Mac"
+            onResult(ClipboardSendResult.DELIVERED)
+        } else {
+            mutableClipboardStatus.value = "Failed to send clipboard to Mac"
+            onResult(ClipboardSendResult.CONNECTION_LOST)
+        }
+    }
+
+    private suspend fun sendSingleClipboardFile(
+        item: StagedAndroidClipboardItem,
+        batchId: String,
+        index: Int,
+        count: Int,
+        contentHash: String,
+        connectedSession: Session,
+    ): Boolean {
+        val transferId = UUID.randomUUID().toString().lowercase()
+        val offerPayload = JSONObject()
+            .put("transferId", transferId)
+            .put("name", item.filename)
+            .put("mimeType", item.mimeType)
+            .put("size", item.size)
+            .put("sha256", item.sha256Base64)
+            .put("purpose", "clipboard")
+            .put("clipboardBatchId", batchId)
+            .put("clipboardIndex", index)
+            .put("clipboardCount", count)
+            .put("clipboardContentHash", contentHash)
+            .put("clipboardCategory", item.category.wireValue)
+            .put("clipboardOrigin", "android")
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        val offer = Crypto.encrypt(connectedSession.pairingKey!!, offerPayload)
+        val accepted = CompletableDeferred<Boolean>()
+        pendingFileAccepts[transferId] = accepted
+        if (!connectedSession.send(
+                Message(
+                    kind = "files.offer",
+                    sessionId = connectedSession.id,
+                    messageId = UUID.randomUUID().toString(),
+                    transferId = transferId,
+                    nonce = offer.nonce,
+                    ciphertext = offer.ciphertext,
+                ),
+            )
+        ) {
+            pendingFileAccepts.remove(transferId)
+            return false
+        }
+        if (withTimeoutOrNull(10_000) { accepted.await() } != true) {
+            pendingFileAccepts.remove(transferId)
+            return false
+        }
+
+        val completed = CompletableDeferred<Boolean>()
+        pendingFileCompletions[transferId] = completed
+        val sent = runCatching {
+            FileInputStream(item.file).use { input ->
+                val buffer = ByteArray(FILE_CHUNK_SIZE)
+                var sequence = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    val encrypted = Crypto.encrypt(connectedSession.pairingKey!!, buffer.copyOf(read))
+                    val shouldFlush = (sequence % 16L == 0L)
+                    check(
+                        connectedSession.send(
+                            Message(
+                                kind = "files.chunk",
+                                sessionId = connectedSession.id,
+                                messageId = UUID.randomUUID().toString(),
+                                transferId = transferId,
+                                sequence = sequence++,
+                                nonce = encrypted.nonce,
+                                ciphertext = encrypted.ciphertext,
+                            ),
+                            flush = shouldFlush,
+                        ),
+                    )
+                }
+                connectedSession.flush()
+            }
+            val completionPayload = Crypto.encrypt(
+                connectedSession.pairingKey!!,
+                JSONObject().put("transferId", transferId).put("sha256", item.sha256Base64).toString().toByteArray(),
+            )
+            check(
+                connectedSession.send(
+                    Message(
+                        kind = "files.complete",
+                        sessionId = connectedSession.id,
+                        messageId = UUID.randomUUID().toString(),
+                        nonce = completionPayload.nonce,
+                        ciphertext = completionPayload.ciphertext,
+                    ),
+                ),
+            )
+        }.isSuccess
+        if (!sent) {
+            pendingFileCompletions.remove(transferId)
+            return false
+        }
+        return withTimeoutOrNull(15_000) { completed.await() } == true
+    }
+
+    private fun disableUniversalClipboardAndCleanup() {
+        val clipboardTransferIds = incomingFiles.values.filter { it.clipboardMeta != null }.map { it.transferId }
+        clipboardTransferIds.forEach { id ->
+            markTransferCancelled(id)
+            incomingFiles.remove(id)?.cancel()
+        }
+        incomingClipboardBatches.clear()
+        clipboardSyncEngine.reset()
+        UniversalClipboardCacheManager.clearAll(appContext)
     }
 
     fun sendText(text: String, onResult: (ClipboardSendResult) -> Unit = {}) {
         sendClipboardContent(text = text, html = null, onResult = onResult)
+    }
+
+    fun sendSharedText(text: String) {
+        sendClipboardContent(text = text, html = null)
     }
 
     private fun sendClipboardContent(
@@ -1706,7 +1936,11 @@ class PairingCoordinator(
     }
 
     private fun receiveClipboard(current: Session, message: Message, rich: Boolean) {
-        if (!settings.isEnabled(SYNQFeature.CLIPBOARD, current.remoteDeviceId)) {
+        val stateSnapshot = settings.state.value
+        if (!settings.isEnabled(SYNQFeature.CLIPBOARD, current.remoteDeviceId) ||
+            !stateSnapshot.clipboardMacToAndroidEnabled ||
+            !stateSnapshot.clipboardTextEnabled
+        ) {
             current.send(Message(kind = "clipboard.rejected", sessionId = current.id, messageId = message.messageId))
             sendFeatureState()
             return
@@ -1719,19 +1953,23 @@ class PairingCoordinator(
             message.nonce ?: return,
             message.ciphertext ?: return,
         ) ?: return fail("Invalid encrypted clipboard message")
-        val (clip, rawText) = if (rich) {
+        val (clip, rawText, htmlText) = if (rich) {
             val content = RichClipboardContent.decode(plaintext)
                 ?: return fail("Invalid rich clipboard message")
-            ClipData.newHtmlText("SYNQ", content.text, content.html) to content.text
+            Triple(ClipData.newHtmlText("SYNQ", content.text, content.html), content.text, content.html)
         } else {
             val text = plaintext.toString(Charsets.UTF_8)
             if (!clipboardTextFits(text)) return fail("Invalid clipboard message")
-            ClipData.newPlainText("SYNQ", text) to text
+            Triple(ClipData.newPlainText("SYNQ", text), text, null)
         }
+        val receivedHash = AndroidClipboardExtractor.sha256Hex((rawText + (htmlText ?: "")).toByteArray(Charsets.UTF_8))
+        clipboardSyncEngine.recordReceived(receivedHash)
         appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         mutableClipboardStatus.value = "Clipboard received from Mac"
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(appContext, "Clipboard received from Mac", android.widget.Toast.LENGTH_SHORT).show()
+        if (stateSnapshot.clipboardNotificationsEnabled) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(appContext, "Clipboard received from Mac", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
         val detectedLink = SmartLinkDetector.detect(rawText)
         if (detectedLink != null && isFeatureAvailable(SYNQFeature.LINKS) && !settings.state.value.quietModeEnabled) {
@@ -1777,22 +2015,51 @@ class PairingCoordinator(
             runCatching { Base64.decode(hash, Base64.DEFAULT).size == 32 }.getOrDefault(false).not() ||
             incomingFiles.containsKey(transferId)
         ) return fail("Invalid file offer")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        val isClipboardOffer = payload.optString("purpose") == "clipboard"
+        val clipboardMeta = if (isClipboardOffer) {
+            val stateSnapshot = settings.state.value
+            val cat = UniversalClipboardCategory.fromWire(payload.optString("clipboardCategory"))
+                ?: ClipboardMimeInspector.category(name, mimeType)
+            if (!settings.isEnabled(SYNQFeature.CLIPBOARD, current.remoteDeviceId) ||
+                !stateSnapshot.clipboardMacToAndroidEnabled ||
+                !AndroidClipboardExtractor.isCategoryEnabled(cat, stateSnapshot)
+            ) {
+                current.send(Message(kind = "files.rejected", sessionId = current.id, transferId = transferId))
+                return
+            }
+            ClipboardOfferMeta(
+                batchId = payload.optString("clipboardBatchId").ifBlank { transferId },
+                index = payload.optInt("clipboardIndex", 0),
+                count = payload.optInt("clipboardCount", 1).coerceAtLeast(1),
+                contentHash = payload.optString("clipboardContentHash").ifBlank { hash },
+                category = cat,
+            )
+        } else {
+            null
+        }
+        if (!isClipboardOffer && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return fail("Receiving files requires Android 10 or newer")
         }
-        val freeBytes = runCatching { Environment.getExternalStorageDirectory().freeSpace }.getOrDefault(Long.MAX_VALUE)
+        val freeBytes = runCatching {
+            if (isClipboardOffer) appContext.cacheDir.freeSpace else Environment.getExternalStorageDirectory().freeSpace
+        }.getOrDefault(Long.MAX_VALUE)
         if (freeBytes in 1 until size) {
             current.send(Message(kind = "files.rejected", sessionId = current.id, transferId = transferId))
-            updateFileTransfer(transferId, name, "Insufficient storage on phone", false)
+            if (!isClipboardOffer) updateFileTransfer(transferId, name, "Insufficient storage on phone", false)
             return
         }
+        val clipboardDir = clipboardMeta?.let { UniversalClipboardCacheManager.incomingBatchDir(appContext, it.batchId) }
         val transfer = runCatching {
-            IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash)
-        }.getOrElse { return fail("Could not create file in Downloads") }
+            IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash, clipboardDir, clipboardMeta)
+        }.getOrElse { return fail(if (isClipboardOffer) "Could not cache clipboard item" else "Could not create file in Downloads") }
         incomingFiles[transferId] = transfer
-        updateFileTransfer(transferId, transfer.displayName, "Receiving ${transfer.displayName}: ${transfer.progress.status(0, force = true)}", true)
+        if (isClipboardOffer) {
+            mutableClipboardStatus.value = "Syncing ${transfer.displayName} from Mac…"
+        } else {
+            updateFileTransfer(transferId, transfer.displayName, "Receiving ${transfer.displayName}: ${transfer.progress.status(0, force = true)}", true)
+        }
         current.send(Message(kind = "files.accept", sessionId = current.id, transferId = transferId))
-        android.util.Log.i("SYNQ", "PLUGIN file accepted name=${transfer.displayName} size=$size")
+        android.util.Log.i("SYNQ", "PLUGIN file accepted name=${transfer.displayName} size=$size clipboard=$isClipboardOffer")
     }
 
     private fun receiveFileChunk(current: Session, message: Message) {
@@ -1813,8 +2080,10 @@ class PairingCoordinator(
             incomingFiles.remove(transfer.transferId)?.cancel()
             return fail("Invalid file data")
         }
-        transfer.progress.status(transfer.receivedSize)?.let {
-            updateFileTransfer(transferId, transfer.displayName, "Receiving ${transfer.displayName}: $it", true)
+        if (transfer.clipboardMeta == null) {
+            transfer.progress.status(transfer.receivedSize)?.let {
+                updateFileTransfer(transferId, transfer.displayName, "Receiving ${transfer.displayName}: $it", true)
+            }
         }
         val seq = message.sequence ?: -1L
         if (seq >= 0 && (seq % 16L == 0L || transfer.receivedSize >= transfer.expectedSize)) {
@@ -1848,11 +2117,59 @@ class PairingCoordinator(
         val savedUri = runCatching { transfer.finish(payload.optString("sha256")) }.getOrNull()
         if (savedUri == null) {
             transfer.cancel()
-            mutableFileTransferStatus.value = "File verification failed"
+            if (transfer.clipboardMeta != null) {
+                mutableClipboardStatus.value = "Clipboard verification failed"
+            } else {
+                mutableFileTransferStatus.value = "File verification failed"
+            }
             return fail("File verification failed")
         }
-        updateFileTransfer(transferId, transfer.displayName, "${transfer.displayName} saved to Download/SYNQ", false)
-        ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri)
+        val clipMeta = transfer.clipboardMeta
+        if (clipMeta != null) {
+            val cachedFile = transfer.clipboardFile
+            if (cachedFile != null) {
+                val resolvedMime = ClipboardMimeInspector.detectMimeType(cachedFile, transfer.mimeType)
+                val batch = incomingClipboardBatches.getOrPut(clipMeta.batchId) {
+                    IncomingClipboardBatch(clipMeta.batchId, clipMeta.count, clipMeta.contentHash)
+                }
+                batch.items.add(
+                    AndroidClipboardWriter.ReceivedClipboardItem(
+                        index = clipMeta.index,
+                        file = cachedFile,
+                        mimeType = resolvedMime,
+                        category = clipMeta.category,
+                    ),
+                )
+                if (batch.items.size >= batch.expectedCount) {
+                    incomingClipboardBatches.remove(clipMeta.batchId)
+                    val itemsSnapshot = batch.items.toList()
+                    val stateSnapshot = settings.state.value
+                    Handler(Looper.getMainLooper()).post {
+                        AndroidClipboardWriter.writeFilesToClipboard(
+                            context = appContext,
+                            items = itemsSnapshot,
+                            notificationsEnabled = stateSnapshot.clipboardNotificationsEnabled,
+                        )
+                        if (stateSnapshot.clipboardNotificationsEnabled) {
+                            android.widget.Toast.makeText(appContext, "Copied from Mac", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    clipboardSyncEngine.recordReceived(batch.contentHash)
+                    mutableClipboardStatus.value = "Copied from Mac"
+                    val maxBytes = stateSnapshot.clipboardMaxTempStorageMB * 1024L * 1024L
+                    UniversalClipboardCacheManager.enforceLimit(
+                        context = appContext,
+                        maxBytes = maxBytes,
+                        protectedBatchIds = setOf(clipMeta.batchId),
+                    )
+                } else {
+                    mutableClipboardStatus.value = "Syncing ${batch.items.size} of ${batch.expectedCount}…"
+                }
+            }
+        } else {
+            updateFileTransfer(transferId, transfer.displayName, "${transfer.displayName} saved to Download/SYNQ", false)
+            ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri)
+        }
         current.send(Message(kind = "files.complete.ack", sessionId = current.id, transferId = transferId))
         android.util.Log.i("SYNQ", "PLUGIN file received name=${transfer.displayName}")
     }
@@ -2274,11 +2591,10 @@ class PairingCoordinator(
             }
             featureValues.put(feature.key, enabled)
         }
-        val payload = JSONObject()
+        val payloadJson = JSONObject()
             .put("version", 1)
             .put("features", featureValues)
-            .toString()
-            .toByteArray()
+        val payload = payloadJson.toString().toByteArray()
         val encrypted = Crypto.encrypt(current.pairingKey!!, payload)
         current.send(
             Message(
@@ -2387,6 +2703,7 @@ class PairingCoordinator(
         private val socket: Socket,
         val input: BufferedInputStream = BufferedInputStream(socket.getInputStream(), 128 * 1024),
     ) {
+        val remoteHostAddress: String? get() = socket.inetAddress?.hostAddress
         private val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8), 64 * 1024)
         var id = ""
         var peerName = "Device"
@@ -2478,6 +2795,21 @@ internal class TransferProgress(private val totalBytes: Long) {
     }
 }
 
+private data class ClipboardOfferMeta(
+    val batchId: String,
+    val index: Int,
+    val count: Int,
+    val contentHash: String,
+    val category: UniversalClipboardCategory,
+)
+
+private class IncomingClipboardBatch(
+    val batchId: String,
+    val expectedCount: Int,
+    val contentHash: String,
+    val items: java.util.concurrent.CopyOnWriteArrayList<AndroidClipboardWriter.ReceivedClipboardItem> = java.util.concurrent.CopyOnWriteArrayList(),
+)
+
 @android.annotation.TargetApi(Build.VERSION_CODES.Q)
 private class IncomingFileTransfer(
     private val context: Context,
@@ -2486,11 +2818,14 @@ private class IncomingFileTransfer(
     val mimeType: String,
     val expectedSize: Long,
     private val expectedHash: String,
+    clipboardDir: File? = null,
+    val clipboardMeta: ClipboardOfferMeta? = null,
 ) {
     val displayName = sanitize(offeredName)
     val progress = TransferProgress(expectedSize)
     private val resolver = context.contentResolver
     private val uri: Uri
+    val clipboardFile: File?
     private val output: OutputStream
     private val digest = MessageDigest.getInstance("SHA-256")
     var receivedSize = 0L
@@ -2498,17 +2833,26 @@ private class IncomingFileTransfer(
     private var nextSequence = 0L
 
     init {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-            put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SYNQ")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not allocate download")
-        output = resolver.openOutputStream(uri, "w")?.let { java.io.BufferedOutputStream(it, 256 * 1024) } ?: run {
-            resolver.delete(uri, null, null)
-            error("Could not open download")
+        if (clipboardDir != null) {
+            clipboardDir.mkdirs()
+            val target = uniqueCacheFile(clipboardDir, displayName)
+            clipboardFile = target
+            uri = Uri.fromFile(target)
+            output = java.io.BufferedOutputStream(java.io.FileOutputStream(target), 256 * 1024)
+        } else {
+            clipboardFile = null
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SYNQ")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Could not allocate download")
+            output = resolver.openOutputStream(uri, "w")?.let { java.io.BufferedOutputStream(it, 256 * 1024) } ?: run {
+                resolver.delete(uri, null, null)
+                error("Could not open download")
+            }
         }
     }
 
@@ -2527,16 +2871,32 @@ private class IncomingFileTransfer(
         output.close()
         val actual = Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
         if (receivedSize != expectedSize || completionHash != expectedHash || actual != expectedHash) {
-            resolver.delete(uri, null, null)
+            if (clipboardFile != null) clipboardFile.delete() else resolver.delete(uri, null, null)
             return null
         }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        if (clipboardFile == null) {
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        }
         return uri
     }
 
     @Synchronized fun cancel() {
         runCatching { output.close() }
-        resolver.delete(uri, null, null)
+        if (clipboardFile != null) clipboardFile.delete() else resolver.delete(uri, null, null)
+    }
+
+    private fun uniqueCacheFile(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val stem = name.substringBeforeLast('.', name)
+        val ext = name.substringAfterLast('.', "")
+        var i = 1
+        while (candidate.exists()) {
+            val next = if (ext.isNotEmpty()) "$stem ($i).$ext" else "$stem ($i)"
+            candidate = File(dir, next)
+            i++
+        }
+        return candidate
     }
 
     private fun sanitize(name: String): String {
@@ -2758,9 +3118,10 @@ private class AndroidTrustRegistry(context: Context) {
     val trustedDevices: StateFlow<List<TrustedDevice>> = mutableDevices.asStateFlow()
 
     fun save(deviceId: String, name: String, identityKey: String) {
+        val storedKey = wrapIdentityKey(identityKey)
         preferences.edit()
             .putString("peer.$deviceId.name", name)
-            .putString("peer.$deviceId.identityKey", identityKey)
+            .putString("peer.$deviceId.identityKey", storedKey)
             .apply()
         mutableIds.value = loadIds()
         mutableDevices.value = loadDevices()
@@ -2775,7 +3136,54 @@ private class AndroidTrustRegistry(context: Context) {
         mutableDevices.value = loadDevices()
     }
 
-    fun identityKey(deviceId: String): String? = preferences.getString("peer.$deviceId.identityKey", null)
+    fun identityKey(deviceId: String): String? {
+        val raw = preferences.getString("peer.$deviceId.identityKey", null) ?: return null
+        return unwrapIdentityKey(raw)
+    }
+
+    private fun wrapIdentityKey(plain: String): String = runCatching {
+        val key = getOrCreateWrapKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(ct, Base64.NO_WRAP)
+        "enc:$ivB64:$ctB64"
+    }.getOrDefault(plain)
+
+    private fun unwrapIdentityKey(stored: String): String? {
+        if (!stored.startsWith("enc:")) return stored
+        val parts = stored.split(':', limit = 3)
+        if (parts.size != 3) return null
+        return runCatching {
+            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[2], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateWrapKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun getOrCreateWrapKey(): javax.crypto.SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey("synq.trust.wrap.v1", null) as? javax.crypto.SecretKey)?.let { return it }
+        val gen = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore",
+        )
+        gen.init(
+            android.security.keystore.KeyGenParameterSpec.Builder(
+                "synq.trust.wrap.v1",
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
 
     private fun loadIds(): Set<String> = preferences.all.keys
         .asSequence()
