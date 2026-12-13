@@ -18,9 +18,9 @@
     "macos": {
       "version": "6.5.4",
       "buildNumber": "56",
-      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v6.5.4/SYNQ-6.5.4-macOS.zip",
-      "size": 2766857,
-      "sha256": "340d950230d191654b786f9502763a7fdb327e29d8d5cad0624634c812d733ef"
+      "downloadUrl": "https://github.com/bharadwajsanket/SYNQ/releases/download/v6.5.4/SYNQ-6.5.4-macOS.dmg",
+      "size": 3202470,
+      "sha256": "0f99c6b1d79e3c0de0b6616a61a0c02cfec2da4bf586648f9066d12c55d39644"
     }
   }
 }
