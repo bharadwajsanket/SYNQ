@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="brand/synq-app-icon.svg" alt="SYNQ app icon" width="128">
+
 # SYNQ
 
 ### The missing Continuity bridge between macOS & Android.
