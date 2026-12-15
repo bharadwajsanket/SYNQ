@@ -69,6 +69,9 @@ if xcrun --find actool >/dev/null 2>&1; then
 else
   echo "warning: actool is unavailable; keeping the compatible SYNQ.icns icon only" >&2
 fi
+if [ "$CONFIGURATION" = "release" ] && [ -f "$APP_PATH/Contents/MacOS/SYNQMac" ]; then
+  strip -x "$APP_PATH/Contents/MacOS/SYNQMac"
+fi
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
   codesign --force --deep --options runtime --timestamp --entitlements Resources/SYNQ.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
 else
